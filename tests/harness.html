@@ -1,0 +1,188 @@
+<!doctype html><meta charset="utf-8"><title>Figgie adapter tests</title>
+<pre id="result">Running…</pre>
+<script>
+class MockSocket {
+  constructor() { this.connected = true; this.any = new Set(); this.out = new Set(); this.listeners = new Map(); this.emitted = []; this.io = { engine: { transport: { name: 'websocket' } } }; }
+  onAny(fn) { this.any.add(fn); } offAny(fn) { this.any.delete(fn); }
+  onAnyOutgoing(fn) { this.out.add(fn); } offAnyOutgoing(fn) { this.out.delete(fn); }
+  on(name, fn) { if (!this.listeners.has(name)) this.listeners.set(name, new Set()); this.listeners.get(name).add(fn); }
+  off(name, fn) { this.listeners.get(name)?.delete(fn); }
+  emit(name, payload) { this.emitted.push({name,payload}); for (const fn of this.out) fn(name,payload); }
+  receive(name, payload) { for (const fn of this.listeners.get(name) || []) fn(payload); for (const fn of this.any) fn(name,payload); }
+}
+let socket = new MockSocket();
+const store = { matchId: 'test-match', currentRound: 1, matchState:2, hostHasStartedMatch:true, isPaused: false, isRoundEnded: false, timeLeftInMatch:100,
+ user: { playfabId: 'me', isSpectator: false },
+ players: [{ playfabId:'me', seatId: 0, chipCount: 350, currentHand: { hearts: 2 } },
+ { playfabId:'opponent', seatId:1, currentHand:{hearts:999} }],
+ tradeHistory: [{type:'trade', suit:'hearts', price:7, buyer:{seatId:0}, seller:{seatId:1}, timestamp:101, players:[{currentHand:{hearts:999}}]}],
+ tradeRow: { hearts: { offer: { seatId:1, price:10, tradeId:'quote-1' } } } };
+globalThis.__r = id => id === 1303 ? { connectSocket: { getSocket: () => socket } } : { getGameStore: () => store };
+</script>
+<script src="recorded-trades.js"></script>
+<script src="../browser/adapter.js"></script>
+<script>
+(async () => {
+ const results = [];
+ function check(ok, label) { if (!ok) throw new Error(label); results.push('PASS ' + label); }
+ function throws(fn, label) { let threw=false; try { fn(); } catch { threw=true; } check(threw,label); }
+ const tick = () => new Promise(r => setTimeout(r,0));
+ try {
+  check(figgieBot.status().connected, 'connects to game socket');
+  check(!figgieBot.status().armed, 'observation mode by default');
+  check(document.querySelector('#figgie-bot-panel').shadowRoot.textContent.includes('Received:'), 'visible status panel');
+  check(!JSON.stringify(figgieBot.snapshot()).includes('999'), 'snapshot excludes opponent hands');
+  socket.receive('onEventSetTradeValue', {suit:'hearts', sessionTicket:'SECRET'});
+  await tick();
+  check(figgieBot.status().received===1, 'receives incoming quotes');
+  check(!JSON.stringify(figgieBot.records()).includes('SECRET'), 'redacts credentials');
+  socket.emit('setTradeValue',{suit:'hearts',price:4});
+  check(figgieBot.status().sent===1, 'records outgoing game actions');
+  let events=0;
+  figgieBot.setEngine({decide(state) {
+    events++;
+    check(!('matchId' in state) && !('event' in state) && !('paused' in state), 'engine only receives market data');
+    check(state.self.cash===350 && state.self.hand.hearts===2 && state.self.hand.clubs===0, 'normalizes cash and four-suit hand');
+    check(state.quotes.clubs.bid===null && state.quotes.hearts.offer.price===10 && !('tradeId' in state.quotes.hearts.offer), 'normalizes missing and available quotes');
+    state.self.hand.hearts=100; // User code must not mutate the actual game.
+    return [{kind:'quote',suit:'hearts',side:'bid',price:4}];
+  }});
+  const before=socket.emitted.length;
+  socket.receive('onEventSetTradeValue',{}); await tick();
+  check(events===1, 'engine receives normalized state');
+  check(figgieBot.marketState().recentTrades[0].seller===1 && !('players' in figgieBot.marketState().recentTrades[0]), 'trade summaries exclude hidden player data');
+  check(store.players[0].currentHand.hearts===2, 'engine mutation cannot change game state');
+  check(figgieBot.records().find(r=>r.event==='decision').payload.state.self.hand.hearts===2, 'decision log preserves original input');
+  check(socket.emitted.length===before, 'dry run does not send engine proposals');
+  throws(() => figgieBot.execute({}), 'unarmed execution rejected');
+  figgieBot.arm();
+  throws(() => figgieBot.execute({kind:'take',matchId:'test-match',suit:'hearts',side:'offer',price:9}), 'stale price rejected');
+  throws(() => figgieBot.execute({kind:'quote',matchId:'other',suit:'hearts',side:'bid',price:4}), 'wrong match rejected');
+  const payload=figgieBot.execute({kind:'take',matchId:'test-match',suit:'hearts',side:'offer',price:10});
+  check(payload.traderIds.buyer===0 && payload.traderIds.seller===1, 'acceptance uses correct buyer and seller');
+  check(payload.tradeId==='quote-1', 'adapter supplies quote ID without requiring it in action');
+  socket.connected=false; socket.receive('disconnect','test');
+  check(!figgieBot.status().armed && !figgieBot.status().ready, 'disconnect disarms and invalidates state');
+  socket.connected=true; socket.receive('connect'); figgieBot.resync();
+  check(figgieBot.status().ready && !figgieBot.status().armed, 'resync does not arm');
+  store.currentRound=2;
+  socket.receive('onNewRound',{}); await tick();
+  check(figgieBot.status().ready && !figgieBot.status().armed, 'adapter handles new round without engine lifecycle calls');
+  const count=events;
+  socket.receive('onEventSetTradeValue',{}); socket.receive('onEventClearTradeValue',{}); await tick();
+  check(events===count+1, 'synchronous event burst produces one decision');
+  const afterBurst=events;
+  socket.receive('onMatchesRetrieved',{}); await tick();
+  check(events===afterBurst, 'lobby messages do not call decide');
+  socket.receive('onDecrementTimer',{}); await tick();
+  check(events===afterBurst+1, 'timer updates can drive decisions');
+  store.isPaused=true; socket.receive('onEventTogglePause',{}); await tick();
+  check(events===afterBurst+1 && !figgieBot.status().ready, 'pause suppresses decisions');
+  store.isPaused=false; socket.receive('onEventTogglePause',{}); await tick();
+  check(events===afterBurst+2, 'resume automatically restores dry-run evaluation');
+  store.isRoundEnded=true; socket.receive('onRoundEnded',{}); await tick();
+  check(events===afterBurst+2, 'round end never calls engine');
+  store.isRoundEnded=false;
+  store.matchState=3; socket.receive('onMatchStateChanged',{}); await tick();
+  check(events===afterBurst+2, 'non-trading game status suppresses decisions');
+  store.matchState=2;
+  figgieBot.setEngineJson(json => {
+    const state=JSON.parse(json);
+    check(state.timeRemainingSeconds===100, 'JSON bridge serializes market state');
+    return '[]';
+  });
+  check(figgieBot.decideNow().length===0, 'JSON bridge parses returned actions');
+  figgieBot.setEngine({decide:()=>Promise.resolve([])});
+  throws(()=>figgieBot.decideNow(), 'asynchronous engines rejected');
+  check(!figgieBot.status().ready && !figgieBot.status().armed, 'engine error disables execution and further decisions');
+  figgieBot.setEngine({decide:()=>[{kind:'quote',suit:'hearts',side:'bid',price:0}]});
+  throws(()=>figgieBot.decideNow(), 'invalid actions rejected even in dry run');
+  figgieBot.setEngine({decide:()=>[{kind:'quote',suit:'hearts',side:'bid',price:4}]});
+  const sentBefore=socket.emitted.length;
+  await new Promise(r=>setTimeout(r,110));
+  figgieBot.arm(); figgieBot.decideNow();
+  check(socket.emitted.length===sentBefore+1 && socket.emitted.at(-1).payload.matchId==='test-match', 'adapter adds match context to engine actions');
+  figgieBot.disarm();
+  await new Promise(r=>setTimeout(r,110));
+  figgieBot.setEngine({decide(state) {
+    check(!JSON.stringify(state).includes('tradeId'), 'entire engine input excludes quote IDs');
+    return [{kind:'take',suit:'hearts',side:'offer',price:10}];
+  }});
+  figgieBot.arm();
+  figgieBot.decideNow();
+  check(socket.emitted.at(-1).payload.tradeId==='quote-1', 'engine take action works without quote ID');
+  // Replace the quote after the engine decision but before execution, via a log listener.
+  await new Promise(r=>setTimeout(r,110));
+  const unsubscribe=figgieBot.subscribe(entry=>{
+    if(entry.event==='proposedAction') store.tradeRow.hearts.offer={seatId:1,price:10,tradeId:'replacement'};
+  });
+  const sentBeforeReplacement=socket.emitted.length;
+  throws(()=>figgieBot.decideNow(), 'same-price quote replacement rejected using adapter-private identity');
+  check(socket.emitted.length===sentBeforeReplacement, 'stale decision never submitted');
+  unsubscribe();
+  figgieBot.disarm();
+  // Check the real browser protocol for all four manually executed trades.
+  figgieBot.setEngine(null);
+  for (const example of recordedTrades) {
+    await new Promise(r=>setTimeout(r,110));
+    store.matchId=example.packet.matchId;
+    store.players[0].chipCount=example.selfBefore.cash;
+    store.players[0].currentHand={...example.selfBefore.hand};
+    store.tradeRow={ [example.quote.suit]: { [example.quote.type]: {...example.quote} } };
+    let input;
+    figgieBot.setEngine({decide(state) {input=state;return [{...example.action}];}});
+    const countBefore=socket.emitted.length;
+    figgieBot.decideNow();
+    check(socket.emitted.length===countBefore, example.label+': dry run sends nothing');
+    check(!JSON.stringify(input).includes('tradeId'), example.label+': input excludes protocol IDs');
+    figgieBot.arm(); figgieBot.decideNow();
+    const emitted=socket.emitted.at(-1);
+    const expected=example.packet;
+    check(emitted.name==='completeTrade' &&
+      emitted.payload.suit===expected.suit && emitted.payload.price===expected.price &&
+      emitted.payload.matchId===expected.matchId && emitted.payload.tradeId===expected.tradeId &&
+      emitted.payload.traderIds.buyer===expected.traderIds.buyer &&
+      emitted.payload.traderIds.seller===expected.traderIds.seller &&
+      Object.keys(emitted.payload).length===Object.keys(expected).length,
+      example.label+': engine action reproduces recorded request');
+    check(figgieBot.marketState().self.cash===example.selfBefore.cash,
+      example.label+': submission does not speculate a fill');
+    figgieBot.disarm(); figgieBot.setEngine(null);
+    // Emulate the game's listener applying the confirmed own state and public history.
+    store.players[0].chipCount=example.selfAfter.cash;
+    store.players[0].currentHand={...example.selfAfter.hand};
+    store.tradeHistory=[example.trade];
+    store.tradeRow={};
+    socket.receive('onEventCompleteTrade',example.confirmation); await tick();
+    const confirmed=figgieBot.marketState();
+    check(confirmed.self.cash===example.selfAfter.cash &&
+      Object.keys(example.selfAfter.hand).every(s=>confirmed.self.hand[s]===example.selfAfter.hand[s]) &&
+      confirmed.recentTrades[0].buyer===expected.traderIds.buyer &&
+      confirmed.recentTrades[0].seller===expected.traderIds.seller &&
+      confirmed.recentTrades[0].timeRemainingSeconds===example.trade.timestamp,
+      example.label+': confirmed own state and public trade align');
+  }
+  // Attaching before a round starts is allowed; the adapter waits for play.
+  store.matchId=null; store.hostHasStartedMatch=false;
+  figgieBot.setEngine({decide:()=>[]});
+  check(!figgieBot.status().ready, 'engine can attach before a game starts');
+  store.matchId='next-match'; store.currentRound=1; store.hostHasStartedMatch=true;
+  socket.receive('onMatchStarted',{}); await tick();
+  check(figgieBot.status().ready && !figgieBot.status().armed, 'round start automatically enables dry run');
+  const old=socket; socket=new MockSocket();
+  await new Promise(r=>setTimeout(r,1100));
+  check(old.any.size===0 && socket.any.size===1, 'socket replacement removes old listeners');
+  figgieBot.stop();
+  check(socket.any.size===0 && socket.out.size===0 && [...socket.listeners.values()].every(s=>s.size===0), 'stop removes only adapter listeners');
+  check(socket.connected, 'stop leaves game socket connected');
+  const load=document.createElement('script'); load.src='../browser/adapter.js';
+  await new Promise((resolve,reject)=>{load.onload=resolve; load.onerror=reject; document.body.append(load);});
+  check(socket.any.size===1, 'reload has one listener');
+  const load2=document.createElement('script'); load2.src='../browser/adapter.js';
+  await new Promise((resolve,reject)=>{load2.onload=resolve; load2.onerror=reject; document.body.append(load2);});
+  check(socket.any.size===1 && document.querySelectorAll('#figgie-bot-panel').length===1, 'repeated injection is idempotent');
+  figgieBot.stop();
+  document.getElementById('result').textContent=results.join('\n')+'\nALL PASSED';
+ } catch(error) { document.getElementById('result').textContent=results.join('\n')+'\nFAIL '+error.message+'\n'+error.stack; }
+})();
+</script>
