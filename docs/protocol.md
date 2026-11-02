@@ -27,11 +27,11 @@ Each record contains:
 - `event`: Socket.IO event name or adapter event name.
 - `payload`: detached JSON-compatible data, with common credential fields omitted.
 
-Local `snapshot` records capture the current state at attachment and explicit resync. A recording begun mid-round has no earlier event history. Raw payloads may contain encrypted fields; the adapter does not decrypt them. Collections are capped at 200 elements and depth at 12, so this is a diagnostic format, not a lossless network capture.
+Local `snapshot` records capture adapter state at attachment; `marketState` records capture strategy input on explicit resync/reconnect. A recording begun mid-round has no earlier event history. Raw payloads may contain encrypted fields; the adapter does not decrypt them. Collections are capped at 200 elements and depth at 12, so this is a diagnostic format, not a lossless network capture.
 
 ## Decision interface (market state schema version 1)
 
-An engine implements only `decide(state)`, returning an array of actions synchronously. No `reset`, `onEvent`, or lifecycle callbacks are required. A C++ declaration and types are in `cpp/interface.hpp`; `cpp/wasm_bridge.cpp` performs the object translation.
+A strategy implements only `decide(state)`, returning a list of actions synchronously. No `reset`, `onEvent`, or lifecycle callbacks are required. The default Python implementation is `figgie_bot/strategy.py`, loaded by `figgie_bot/worker.py` in a separate process.
 
 ```js
 {
@@ -59,21 +59,43 @@ An engine implements only `decide(state)`, returning an array of actions synchro
 
 - Hand counts include all four suits. Unavailable quotes/prices and unknown time values are `null`.
 - Recent trades are newest first, limited to the latest 30 from the game's current history. They are not incremental events; repeated calls can include the same trades. Each trade's time is the game's remaining-round time, not wall-clock time.
-- The C++ arrays use suit order `Spades, Clubs, Diamonds, Hearts`. Missing values translate to `std::optional`. The bridge maps string suit names and action names to/from the enums.
 - Inputs are detached from the game store. They contain no match IDs, lifecycle flags, socket metadata, raw payloads, deck, or opponents' hands. The engine may simply ignore time if the strategy does not use it.
 - Start with a function that computes from the supplied state. If you later retain internal strategy state, lifecycle resets need an explicit design; this interface currently assumes no such persistent engine state.
 
-### When decide runs
+### Local computation and cancellation
 
-The adapter filters incoming events, then reads the game's store in a microtask after synchronous game listeners finish. Synchronous bursts are batched into one decision using the latest state. Market/quote updates, trade completions, quote removals, timer updates, and transitions into active trading can trigger decisions. Lobby listings and outgoing/local logs do not trigger decisions.
+The adapter reads the game store after synchronous game listeners finish and combines synchronous bursts. It sends new versioned requests for quote updates, trades, and quote removals/cancellations during active trading. Timer ticks and profile updates remain in browser recordings but do not trigger decisions or cancel in-flight work. The next market request includes the latest remaining time. Connection and lifecycle transitions can seed or resume a decision. Strategy computation runs only in the local Python worker, outside the browser.
 
-The adapter calls the engine only when the socket is connected, your player is present, and the round is active (not paused, ended, replaying, or spectating). The inspected game uses match state `2` for active trading. Lifecycle handling stays in JavaScript. An engine may attach before the match starts. Evaluation resumes automatically when trading becomes active, but execution is disarmed across lifecycle transitions.
+Decision triggers are intentionally limited:
 
-Promises, non-array results, malformed actions, and exceptions fault the engine and disarm execution. Reattach or call `figgieBot.resync()` to clear the fault. The panel and console show errors. `figgieBot.decideNow()` uses the same gating and execution path as incoming events; it can submit actions if armed.
+| Incoming event | Adapter behavior |
+| --- | --- |
+| `onEventSetTradeValue` | Recompute after a bid/offer update. |
+| `onEventCompleteTrade` | Recompute after a confirmed trade. |
+| `onEventClearTradeValue`, `onEventCancelTrade` | Recompute after quotes are removed. |
+| Round/match start, reconnect, resume, or match-state change | Update lifecycle and seed a decision only if trading is active. |
+| `onRoundEnded` | Update lifecycle; do not compute once the round is ended. |
+| Timer ticks and `onEventUpdatePlayerInfo` | Record for diagnostics; do not send a decision request or supersede computation. |
+
+Explicit **Connect server**, `connectNative()`, and `decideNow()` can also request a fresh state. Automatic connection/retry can seed a request without a new market event.
+
+Transport is `page adapter → window.postMessage → isolated relay → extension service worker → HTTP 127.0.0.1:8765 → Python server → strategy process pipes`. The extension calls only the fixed `/decide` endpoint; its host permission is for loopback. The bridge binds loopback only and requires the extension's custom header. It provides no CORS/preflight support for ordinary pages.
+
+POST bodies contain `{clientId, version, state}`. A successful reply is `{actions, computeMs, bridgeMs}`. Superseded requests receive HTTP 409 with `{cancelled:true}`. Per-client monotonically increasing versions reject requests arriving out of order. IDs and versions remain outside the strategy state and returned actions.
+
+**A newer valid request kills the process computing the older request and starts a fresh process.** A completed idle process can be reused by the next request. Cancellation is process-level rather than cooperative. Python interpreter startup and strategy imports repeat after cancellation. Process-local caches and state are lost on cancellation. Stdio is reserved for transport. The Python worker redirects ordinary strategy prints to stderr.
+
+The Python worker uses JSON lines `{id, state}` and `{id, actions, computeMs}`; the server validates results before sending them to the browser. It imports a file defining `decide(state)` once per worker lifetime and uses the server's Python interpreter/environment. Python dictionaries retain the browser's string keys and `None` values. These are transport details; strategy code does not implement them. The Python setup requires no compiler or third-party packages.
+
+The browser accepts only the latest response from the current execution epoch and game context. It rejects results if market data changed, the round is no longer active, or round-trip age exceeds `config.maxDecisionAgeMs` (default 1,000ms). It also rechecks private quote identities at execution. Timer updates neither supersede computation nor invalidate the market revision. Local `computationSuperseded` and `decisionDiscarded` records explain obsolete work. The server owns one computation globally; use one game tab.
+
+The local connection is enabled automatically at page load and starts requesting states only in an active game. Network errors disarm execution and retry every five seconds while the game is active. A successful retry resumes dry run. Invalid actions, strategy exceptions, and server-reported worker timeouts fault evaluation without retries; fix the issue and click **Connect server** or call `figgieBot.connectNative()`. Explicit `disconnectNative()` disables both automatic requests and retries until reconnect/reload. Error messages carry a connection/strategy classification through the relay, so transport failures can be distinguished from Python failures. Worker startup/imports, input delivery, and computation have a 10-second default hard timeout; extension/page timeouts are 12/15 seconds. The worker timeout should remain below the extension timeout. Round/pause/disconnect changes invalidate in-flight results and disarm execution. A browser disconnect does not itself kill a running local calculation; stopping the bridge does.
 
 ### Debugging decisions
 
-Each `local decision` record contains `{state, actions, computeMs}`. This records the exact detached input and validated output for future replay, without requiring C++ to understand socket messages. `computeMs` measures the call and result validation, not network latency. General diagnostic payload limits still apply. Existing older raw recordings do not acquire these new fields retroactively.
+`figgieBot.marketState()` exposes the exact input. The extension enables dry-run evaluation automatically. `await figgieBot.connectNative()` is an optional immediate reconnect; `await figgieBot.decideNow()` explicitly sends a fresh request and supersedes previous computation. `figgieBot.arm()` enables execution only for decisions started while armed.
+
+A completed current decision creates a `local decision` record with `{state, actions, computeMs, roundTripMs, stale}`. Older superseded replies are ignored. Server terminal output reports completed decision compute time and action count. Diagnostic payload limits still apply. Earlier raw recordings do not acquire new decision fields retroactively.
 
 ## Actions
 
@@ -111,6 +133,6 @@ Execution uses the socket directly. The original UI sometimes makes optimistic s
 
 The test harness includes four manual executions extracted from `figgie-1793057113390.json` (adapter version 0.1.0): buy spades at 5, sell hearts at 10, buy diamonds at 6, and buy clubs at 4. Each request has a matching `onEventCompleteTrade` confirmation with the same suit, price, counterparties, and quote ID.
 
-`tests/recorded-trades.js` retains only the relevant protocol fields and the recording owner's hand/cash. Tests drive the current adapter with engine actions containing no quote IDs and compare its emitted packet to each recorded request. Confirmation tests emulate the game listener applying the observed own state and trade history; they do not independently decrypt or replay the game's encrypted player-state payloads.
+`tests/browser/fixtures/recorded-trades.js` retains only the relevant protocol fields and the recording owner's hand/cash. Tests drive the current adapter with engine actions containing no quote IDs and compare its emitted packet to each recorded request. The current tests seed your observed pre-trade hand/cash, supply each recorded quote, and compare emitted acceptance payloads. They do not independently decrypt or replay the game's encrypted player-state payloads.
 
-These cases validate taking offers to buy and taking bids to sell. The recording contains no outgoing `setTradeValue` or `cancelTrade` requests, so it does not validate posting or cancelling quotes against real captured requests. Full C++/Wasm execution still requires an implemented engine and the Emscripten SDK.
+These cases validate taking offers to buy and taking bids to sell. The recording contains no outgoing `setTradeValue` or `cancelTrade` requests, so it does not validate posting or cancelling quotes against real captured requests. The asynchronous adapter tests reproduce these recorded requests from local Python response actions. They simulate the extension/server transport rather than running an automated live-game session.

@@ -1,0 +1,124 @@
+<!doctype html><meta charset="utf-8"><title>Figgie native adapter tests</title>
+<pre id="result">Running…</pre>
+<script>
+class MockSocket {
+ constructor() { this.connected=true; this.any=new Set(); this.out=new Set(); this.listeners=new Map(); this.emitted=[]; this.io={engine:{transport:{name:'websocket'}}}; }
+ onAny(f){this.any.add(f);} offAny(f){this.any.delete(f);}
+ onAnyOutgoing(f){this.out.add(f);} offAnyOutgoing(f){this.out.delete(f);}
+ on(n,f){if(!this.listeners.has(n))this.listeners.set(n,new Set());this.listeners.get(n).add(f);}
+ off(n,f){this.listeners.get(n)?.delete(f);}
+ emit(name,payload){this.emitted.push({name,payload});for(const f of this.out)f(name,payload);}
+ receive(name,payload){for(const f of this.listeners.get(name)||[])f(payload);for(const f of this.any)f(name,payload);}
+}
+let socket=new MockSocket();
+const store={matchId:'test-match',currentRound:1,matchState:2,isPaused:false,isRoundEnded:false,timeLeftInMatch:100,
+ user:{playfabId:'me',isSpectator:false},
+ players:[{playfabId:'me',seatId:0,chipCount:350,currentHand:{hearts:2}}, {playfabId:'other',seatId:1,currentHand:{hearts:999}}],
+ tradeRow:{hearts:{offer:{seatId:1,price:10,tradeId:'quote-1'}}},tradeHistory:[]};
+globalThis.__r=id=>id===1303?{connectSocket:{getSocket:()=>socket}}:{getGameStore:()=>store};
+const nativeMock={pending:[],count:0,reply(request,result){window.postMessage({channel:'figgie-native-v1',kind:'response',id:request.id,...result},location.origin);}};
+window.addEventListener('message', e=>{
+ if(e.data?.channel==='figgie-native-v1' && e.data.kind==='request'){
+  nativeMock.count++;nativeMock.pending.push(e.data);
+ }
+});
+</script>
+<script src="fixtures/recorded-trades.js"></script>
+<script src="../../browser/adapter.js"></script>
+<script>
+(async()=>{
+ const results=[];
+ function check(ok,label){if(!ok)throw new Error(label);results.push('PASS '+label);}
+ const tick=()=>new Promise(r=>setTimeout(r,0));
+ async function request(){await tick();check(nativeMock.pending.length===1,'one native request pending');return nativeMock.pending.shift();}
+ async function finish(p,result={actions:[],computeMs:3}){const req=await request();nativeMock.reply(req,result);return await p;}
+ try{
+  check(figgieBot.version==='0.4.1','native adapter version');
+  check(figgieBot.status().nativeEnabled && !figgieBot.status().armed,'automatically enabled in dry run by default');
+  check(typeof figgieBot.setEngine==='undefined','no browser-engine entry point');
+  check(!JSON.stringify(figgieBot.marketState()).includes('tradeId') && !JSON.stringify(figgieBot.marketState()).includes('999'),'engine state excludes IDs and hidden hands');
+  let p;
+  check(figgieBot.status().busy,'asynchronous native request does not block adapter');
+  const first=await request();
+  check(first.state.self.cash===350 && first.state.self.hand.hearts===2,'native request carries normalized state');
+  nativeMock.reply(first,{actions:[{kind:'take',suit:'hearts',side:'offer',price:10}],computeMs:3});await tick();await tick();
+  check(socket.emitted.length===0,'dry run never executes');
+  check(figgieBot.status().decisions===1 && figgieBot.status().lastDecisionMs===3,'records native compute timing');
+  p=figgieBot.decideNow();const old=await request();
+  const beforeTimers=nativeMock.count;
+  store.timeLeftInMatch=98;
+  socket.receive('onDecrementTimer',{currentTimeLeft:98});
+  store.timeLeftInMatch=99;
+  socket.receive('onIncrementTimer',{currentTimeLeft:99});
+  socket.receive('onDecrementPregameTimer',{currentTimeLeft:2});
+  socket.receive('onEventUpdatePlayerInfo',{});
+  await tick();await tick();
+  check(nativeMock.count===beforeTimers && nativeMock.pending.length===0,'timer and profile events do not request or supersede computation');
+  check(figgieBot.status().busy,'timer ticks leave current computation running');
+  check(figgieBot.records().some(r=>r.event==='onDecrementTimer'),'timer events remain available in browser recordings');
+  store.tradeRow.hearts.offer={seatId:1,price:11,tradeId:'new'};
+  socket.receive('onEventSetTradeValue',{});await tick();await tick();
+  check(nativeMock.pending.length===1,'new state is sent while previous computation is still running');
+  const newer=nativeMock.pending.shift();
+  check(newer.version>old.version && newer.state.quotes.hearts.offer.price===11 && newer.state.timeRemainingSeconds===99,'new request has newer version and latest state');
+  nativeMock.reply(old,{actions:[{kind:'take',suit:'hearts',side:'offer',price:10}],computeMs:4});await p;
+  check(socket.emitted.length===0 && figgieBot.status().busy,'superseded response ignored while newest computation continues');
+  nativeMock.reply(newer,{actions:[],computeMs:1});await tick();await tick();
+  check(!figgieBot.status().busy && figgieBot.status().decisions===2,'latest computation result accepted');
+  const idleCount=nativeMock.count;
+  socket.receive('onDecrementTimer',{currentTimeLeft:98});await tick();await tick();
+  check(nativeMock.count===idleCount && !figgieBot.status().busy,'timer ticks do not start idle computations');
+  figgieBot.arm();p=figgieBot.decideNow();
+  figgieBot.disarm();await finish(p,{actions:[{kind:'take',suit:'hearts',side:'offer',price:11}],computeMs:1});
+  check(socket.emitted.length===0,'disarm invalidates in-flight results');
+  figgieBot.arm();p=figgieBot.decideNow();socket.connected=false;socket.receive('disconnect','test');
+  await finish(p,{actions:[{kind:'take',suit:'hearts',side:'offer',price:11}],computeMs:1});
+  check(socket.emitted.length===0 && !figgieBot.status().armed,'game disconnect invalidates in-flight results');
+  socket.connected=true;socket.receive('connect');
+  for(const example of recordedTrades){
+   await new Promise(r=>setTimeout(r,110));
+   store.matchId=example.packet.matchId;store.tradeRow={[example.quote.suit]:{[example.quote.type]:{...example.quote}}};
+   store.players[0].chipCount=example.selfBefore.cash;store.players[0].currentHand={...example.selfBefore.hand};
+   figgieBot.arm();p=figgieBot.decideNow();
+   await finish(p,{actions:[example.action],computeMs:2});
+   const got=socket.emitted.at(-1),want=example.packet;
+   check(got.name==='completeTrade' && got.payload.suit===want.suit && got.payload.price===want.price && got.payload.matchId===want.matchId && got.payload.tradeId===want.tradeId && got.payload.traderIds.buyer===want.traderIds.buyer && got.payload.traderIds.seller===want.traderIds.seller,example.label+': native response reproduces recorded execution');
+   figgieBot.disarm();
+  }
+  p=figgieBot.decideNow();
+  await new Promise(r=>setTimeout(r,1100));
+  await finish(p,{actions:[],computeMs:1100});
+  check(figgieBot.records().at(-1).event==='decisionDiscarded','over-age results discarded');
+  figgieBot.config.reconnectDelayMs=50;
+  p=figgieBot.decideNow();await finish(p,{error:'engine unavailable',errorCode:'connection'});
+  check(!figgieBot.status().ready && !figgieBot.status().armed && figgieBot.status().warning==='engine unavailable','transport failure disarms and reports error');
+  check(figgieBot.status().retrying,'unavailable server schedules automatic retry');
+  await new Promise(r=>setTimeout(r,1200));
+  const retry=await request();
+  nativeMock.reply(retry,{actions:[],computeMs:1});await tick();await tick();
+  check(figgieBot.status().ready && !figgieBot.status().armed && !figgieBot.status().retrying,'server restart reconnects automatically in dry run');
+  p=figgieBot.connectNative();await finish(p,{actions:[{kind:'quote',suit:'hearts',side:'bid',price:0}],computeMs:1});
+  check(!figgieBot.status().ready && !figgieBot.status().retrying,'invalid strategy actions fault without automatic retry');
+  p=figgieBot.connectNative();await finish(p);
+  store.isPaused=true;socket.receive('onEventTogglePause',{});await tick();
+  const count=nativeMock.count;await figgieBot.decideNow();
+  check(nativeMock.count===count,'paused game does not compute');
+  store.isPaused=false;
+  figgieBot.disconnectNative();socket.receive('onDecrementTimer',{});await tick();
+  await new Promise(r=>setTimeout(r,1200));
+  check(nativeMock.count===count,'explicit disconnect stops automatic requests and retries');
+  const oldSocket=socket;socket=new MockSocket();await new Promise(r=>setTimeout(r,1100));
+  check(oldSocket.any.size===0 && socket.any.size===1,'game socket replacement cleans listeners');
+  figgieBot.stop();check(socket.any.size===0 && socket.out.size===0 && socket.connected,'stop leaves game connection intact');
+  store.matchState=0;
+  const beforeReload=nativeMock.count;
+  const load=document.createElement('script');load.src='../../browser/adapter.js';await new Promise((resolve,reject)=>{load.onload=resolve;load.onerror=reject;document.body.append(load);});
+  await tick();check(socket.any.size===1 && nativeMock.count===beforeReload,'automatic connection waits for active game');
+  store.matchState=2;socket.receive('onMatchStarted',{});await tick();await tick();
+  const started=await request();nativeMock.reply(started,{actions:[],computeMs:1});await tick();await tick();
+  check(figgieBot.status().decisions===1 && !figgieBot.status().armed,'starting a game connects automatically without console');
+  figgieBot.stop();
+  document.getElementById('result').textContent=results.join('\n')+'\nALL PASSED';
+ }catch(error){document.getElementById('result').textContent=results.join('\n')+'\nFAIL '+error.message+'\n'+error.stack;}
+})();
+</script>

@@ -1,25 +1,51 @@
-/* Figgie browser bridge. No strategy or C++ engine is included. */
+/* Figgie browser bridge. Trading strategies run in the local Python server. */
 (() => {
   "use strict";
   globalThis.figgieBot?.stop?.();
 
-  const VERSION = "0.2.1";
+  const VERSION = "0.4.1";
   const SUITS = ["spades", "clubs", "diamonds", "hearts"];
   const OUTGOING = new Set(["setTradeValue", "completeTrade", "cancelTrade", "clearTradeValues", "setLastSoldFor"]);
   const INCOMING = /^on(Event|Match|NewRound|Round|Reconnect|PlayerMatch|Bot|Decrement|Increment|Host|WaitingRoom|Spectator)/;
+  // Timers and profile updates are recorded but do not trigger/restart strategy work.
+  // Lifecycle events seed or resume a round; normal decisions follow market changes.
   const DECISION_EVENTS = new Set([
     "onEventSetTradeValue", "onEventCompleteTrade", "onEventClearTradeValue", "onEventCancelTrade",
-    "onDecrementTimer", "onIncrementTimer", "onMatchStarted", "onNewRound", "onMatchRestarted",
+    "onMatchStarted", "onNewRound", "onMatchRestarted",
     "onReconnectToMatch", "onEventTogglePause", "onEventToggleReplayMode", "onMatchStateChanged",
-    "onEventUpdatePlayerInfo", "onRoundEnded"
+    "onRoundEnded"
   ]);
   const SECRET = /session|ticket|token|password|email|playfab|achievement|avatar|frameurl/i;
-  const config = { socketModuleId: 1303, storeModuleId: 1261, maxRecords: 5000, console: false };
-  let running = true, socket = null, store = null, engine = null, armed = false;
+  const config = { socketModuleId: 1303, storeModuleId: 1261, maxRecords: 5000, console: false, maxDecisionAgeMs: 1000, reconnectDelayMs: 5000 };
+  let running = true, socket = null, store = null, nativeEnabled = true, armed = false;
   let warning = "Waiting for the game's socket…", bound = [], records = [], sequence = 0;
   let received = 0, sent = 0, dropped = 0, lastEvent = null, matchId = null, ready = false;
   let lastActionAt = -Infinity, round = null, faulted = false, decisionQueued = false;
-  let decisions = 0, lastDecisionMs = null;
+  let decisions = 0, lastDecisionMs = null, lastRoundTripMs = null;
+  let epoch = 0, revision = 0, inFlight = null, latestRequest = 0;
+  let requestSequence = 0, nextRetryAt = 0, needsInitialDecision = true;
+  const requests = new Map();
+  const requestPrefix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const CHANNEL = "figgie-native-v1";
+  function onNativeMessage(event) {
+    const data = event.data;
+    if (event.source !== window || event.origin !== location.origin || data?.channel !== CHANNEL || data.kind !== "response") return;
+    const pending = requests.get(data.id);
+    if (!pending) return;
+    requests.delete(data.id); clearTimeout(pending.timer);
+    data.error ? pending.reject(Object.assign(new Error(data.error), { code: data.errorCode })) : pending.resolve(data);
+  }
+  window.addEventListener("message", onNativeMessage);
+  function requestNative(state, version) {
+    return new Promise((resolve, reject) => {
+      const id = `${requestPrefix}-${version}`;
+      const timer = setTimeout(() => {
+        requests.delete(id); reject(Object.assign(new Error("Local server timed out. Start uv run python -m figgie_bot."), { code: "connection" }));
+      }, 15000);
+      requests.set(id, { resolve, reject, timer });
+      window.postMessage({ channel: CHANNEL, kind: "request", id, clientId: requestPrefix, version, state }, location.origin);
+    });
+  }
   const subscribers = new Set();
   const startedAt = new Date().toISOString();
   const startedPerf = performance.now();
@@ -90,7 +116,7 @@
   function updateReadiness() {
     syncMatch();
     ready = !faulted && playable();
-    if (!ready) disarm();
+    if (!ready && armed) disarm();
   }
 
   function validateAction(action) {
@@ -103,29 +129,51 @@
 
   function decide() {
     updateReadiness();
-    if (!engine || !ready) return [];
+    if (!nativeEnabled || !ready) return Promise.resolve([]);
+    needsInitialDecision = false;
+    const version = ++requestSequence;
+    latestRequest = version;
+    if (inFlight) record("local", "computationSuperseded", { version });
     const state = marketState();
-    // Detach the log input before user code can mutate it.
-    const loggedState = clean(state);
-    const contextMatch = matchId, contextRound = round;
-    // Keep the original quote identities private, including same-price replacements.
+    const context = { match: matchId, round, epoch, revision, armed };
     const executionQuotes = snapshot().quotes;
     const started = performance.now();
-    const actions = engine.decide(state);
-    if (!Array.isArray(actions)) throw new Error("decide(state) must synchronously return an array of actions (use [] for no action).");
-    actions.forEach(validateAction);
-    lastDecisionMs = performance.now() - started;
-    decisions++;
-    record("local", "decision", { state: loggedState, actions, computeMs: lastDecisionMs });
-    for (const action of actions) {
-      record("local", "proposedAction", action);
-      if (armed) {
-        if (store.matchId !== contextMatch || store.currentRound !== contextRound) throw new Error("Game changed during decision.");
-        // Context comes from the adapter, never from the trading engine.
-        execute({ ...action, matchId: contextMatch }, executionQuotes);
+    // A new request asks the bridge to kill its current worker and compute this state.
+    const operation = (async () => {
+      try {
+        const result = await requestNative(state, version);
+        if (!running || !nativeEnabled || context.epoch !== epoch || version !== latestRequest || result.cancelled) return [];
+        const actions = result.actions;
+        if (!Array.isArray(actions)) throw new Error("Python strategy must return an array of actions.");
+        actions.forEach(validateAction);
+        updateReadiness();
+        lastRoundTripMs = performance.now() - started;
+        lastDecisionMs = Number.isFinite(result.computeMs) ? result.computeMs : null;
+        decisions++; nextRetryAt = 0;
+        const stale = !ready || context.revision !== revision ||
+          context.match !== matchId || context.round !== round || lastRoundTripMs > config.maxDecisionAgeMs;
+        record("local", "decision", { state, actions, computeMs: lastDecisionMs, roundTripMs: lastRoundTripMs, stale });
+        if (stale) {
+          record("local", "decisionDiscarded", { reason: "State changed or decision exceeded maximum age" });
+          return [];
+        }
+        for (const action of actions) {
+          record("local", "proposedAction", action);
+          if (armed && context.armed && context.epoch === epoch) {
+            if (store.matchId !== context.match || store.currentRound !== context.round) throw new Error("Game changed during decision.");
+            execute({ ...action, matchId: context.match }, executionQuotes);
+          }
+        }
+        return actions;
+      } catch (error) {
+        if (running && nativeEnabled && context.epoch === epoch && version === latestRequest) fail(error);
+        return [];
+      } finally {
+        if (inFlight === operation) inFlight = null;
       }
-    }
-    return actions;
+    })();
+    inFlight = operation;
+    return operation;
   }
 
   function record(direction, event, payload) {
@@ -140,10 +188,11 @@
     return entry;
   }
 
-  function disarm() { armed = false; }
+  function disarm() { armed = false; epoch++; }
   function fail(error) {
     disarm(); ready = false; faulted = true; warning = String(error?.message || error);
-    record("local", "adapterError", { message: warning });
+    nextRetryAt = error?.code === "connection" ? performance.now() + config.reconnectDelayMs : 0;
+    record("local", "adapterError", { message: warning, retrying: nextRetryAt > 0 });
     console.error("[figgieBot]", warning);
   }
 
@@ -151,6 +200,7 @@
     if (!INCOMING.test(name)) return;
     record("in", name, args.length === 1 ? args[0] : args);
     if (!DECISION_EVENTS.has(name)) return;
+    revision++;
     if (["onMatchStarted", "onNewRound", "onMatchRestarted", "onReconnectToMatch", "onEventTogglePause", "onEventToggleReplayMode", "onRoundEnded"].includes(name)) disarm();
     // Batch synchronous server events and read the store after game listeners run.
     if (decisionQueued) return;
@@ -159,13 +209,13 @@
     queueMicrotask(() => {
       decisionQueued = false;
       if (!running || socket !== source) return;
-      try { decide(); } catch (error) { fail(error); }
+      void decide();
     });
   }
 
   function syncMatch() {
     if ((store?.matchId ?? null) !== matchId || (store?.currentRound ?? null) !== round) {
-      disarm(); matchId = store?.matchId ?? null; round = store?.currentRound ?? null; ready = false;
+      disarm(); matchId = store?.matchId ?? null; round = store?.currentRound ?? null; ready = false; needsInitialDecision = true;
       record("local", "matchChanged", { matchId });
     }
   }
@@ -183,17 +233,17 @@
   };
 
   function bind(next) {
-    unbind(); disarm(); ready = false; socket = next;
+    unbind(); disarm(); ready = false; socket = next; needsInitialDecision = true;
     socket.onAny(onIncoming);
     socket.onAnyOutgoing?.(onOutgoing);
     const lifecycle = (name, fn) => { socket.on(name, fn); bound.push([name, fn]); };
-    lifecycle("connect", () => { warning = ""; disarm(); ready = false; record("local", "connected", {}); });
+    lifecycle("connect", () => { if (!faulted) warning = ""; disarm(); ready = false; needsInitialDecision = true; record("local", "connected", {}); });
     lifecycle("disconnect", reason => { disarm(); ready = false; record("local", "disconnected", { reason }); });
     lifecycle("connect_error", error => fail(error));
     warning = "";
     record("local", "attached", { connected: socket.connected, outgoingLogging: !!socket.onAnyOutgoing });
     record("local", "snapshot", snapshot());
-    console.info("[figgieBot] Attached. Observation mode; use figgieBot in the console.");
+    console.info("[figgieBot] Attached. Local server connects automatically in dry run.");
   }
 
   function poll() {
@@ -210,6 +260,15 @@
       }
       if (next !== socket) bind(next);
       updateReadiness();
+      if (nativeEnabled && !inFlight && playable()) {
+        if (faulted && nextRetryAt > 0 && performance.now() >= nextRetryAt) {
+          faulted = false; warning = ""; nextRetryAt = 0;
+          record("local", "reconnecting", {});
+          void decide();
+        } else if (ready && needsInitialDecision) {
+          void decide();
+        }
+      }
     } catch (error) {
       warning = `Bundle lookup failed: ${error.message}. See docs/protocol.md for module IDs.`;
       disarm();
@@ -270,16 +329,16 @@
     button{background:#334155;color:white;border:0;border-radius:4px;padding:6px 9px;margin:3px;cursor:pointer}
     #status{color:#7dd3fc}small{color:#aab7c8}
   </style><section><strong>Figgie bot · adapter</strong><div id="status"></div><pre id="stats"></pre>
-    <button id="download">Download recording</button><button id="clear">Clear log</button><button id="stop">Stop</button>
+    <button id="reconnect">Connect server</button><button id="download">Download recording</button><button id="clear">Clear log</button><button id="stop">Stop</button>
     <details><summary>Recent events</summary><pre id="recent"></pre></details><small>No trading engine loaded.</small></section>`;
   document.documentElement.append(host);
   const el = id => shadow.getElementById(id);
   function render() {
     const connected = !!socket?.connected;
-    el("status").textContent = warning || `${connected ? "● Connected" : "○ Disconnected"} · ${armed ? "EXECUTION ARMED" : "Observation / dry run"}`;
-    el("stats").textContent = `Received: ${received}   Sent: ${sent}\nStored: ${records.length}   Dropped: ${dropped}\nDecisions: ${decisions}  Last: ${lastDecisionMs == null ? "—" : lastDecisionMs.toFixed(2) + "ms"}\nMatch: ${matchId || "none"}\nTransport: ${socket?.io?.engine?.transport?.name || "unknown"}\nLast: ${lastEvent?.event || "waiting"}`;
+    el("status").textContent = (warning ? warning + (nextRetryAt > 0 ? " · retrying automatically" : "") : "") || `${connected ? "● Connected" : "○ Disconnected"} · ${armed ? "EXECUTION ARMED" : "Observation / dry run"}`;
+    el("stats").textContent = `Received: ${received}   Sent: ${sent}\nStored: ${records.length}   Dropped: ${dropped}\nLocal: ${nativeEnabled ? (inFlight ? "computing" : "enabled") : "disconnected"}\nDecisions: ${decisions}  Compute: ${lastDecisionMs == null ? "—" : lastDecisionMs.toFixed(2) + "ms"}\nRound trip: ${lastRoundTripMs == null ? "—" : lastRoundTripMs.toFixed(2) + "ms"}\nMatch: ${matchId || "none"}\nTransport: ${socket?.io?.engine?.transport?.name || "unknown"}\nLast: ${lastEvent?.event || "waiting"}`;
     el("recent").textContent = records.slice(-8).map(r => `${r.seq} ${r.direction} ${r.event}`).join("\n");
-    shadow.querySelector("small").textContent = engine ? `Engine attached · ${ready ? "synchronized" : faulted ? "error; inspect console" : "waiting for active round"}` : "No trading engine loaded.";
+    shadow.querySelector("small").textContent = nativeEnabled ? `Python strategy · ${ready ? "synchronized" : faulted ? "error; inspect console" : "waiting for active round"}` : "Local server not connected.";
   }
   function download() {
     const data = { schemaVersion: 1, adapterVersion: VERSION, startedAt, exportedAt: new Date().toISOString(), dropped, records };
@@ -289,44 +348,41 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   function resync() {
-    disarm(); faulted = false; warning = ""; updateReadiness();
+    disarm(); faulted = false; warning = ""; nextRetryAt = 0; updateReadiness();
     const state = marketState();
     if (state) record("local", "marketState", state);
     return state;
   }
   const api = {
     version: VERSION, config, snapshot, marketState,
-    status: () => ({ running, connected: !!socket?.connected, armed, ready, decisions, lastDecisionMs, received, sent, dropped, warning }),
+    status: () => ({ running, connected: !!socket?.connected, armed, ready, decisions, lastDecisionMs, lastRoundTripMs, nativeEnabled, busy: !!inFlight, retrying: nextRetryAt > 0, received, sent, dropped, warning }),
     records: () => records.map(entry => clean(entry)), download,
     clear() { records = []; dropped = 0; },
     subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); },
-    setEngine(next) {
-      if (next != null && typeof next.decide !== "function") throw new Error("Engine needs decide(state).");
-      disarm(); engine = next; resync();
+    connectNative() {
+      disarm(); nativeEnabled = true; resync();
+      return decide();
     },
-    setEngineJson(decideJson) {
-      if (typeof decideJson !== "function") throw new Error("Expected a synchronous function from JSON string to JSON string.");
-      this.setEngine({ decide(state) {
-        const result = decideJson(JSON.stringify(state));
-        if (typeof result !== "string") throw new Error("JSON engine must return a JSON string synchronously.");
-        return JSON.parse(result);
-      } });
-    },
-    decideNow() { try { return decide(); } catch (error) { fail(error); throw error; } },
+    disconnectNative() { disarm(); nativeEnabled = false; nextRetryAt = 0; },
+    decideNow: decide,
     resync,
     arm() {
-      if (!engine) throw new Error("Attach an engine first.");
+      if (!nativeEnabled) throw new Error("Call connectNative() first.");
       resync();
       if (!ready) throw new Error("Wait for an active player round before arming.");
       armed = true;
     },
     disarm, execute,
     stop() {
-      disarm(); running = false; unbind(); clearInterval(pollTimer); clearInterval(renderTimer);
+      disarm(); running = false; nativeEnabled = false; unbind();
+      window.removeEventListener("message", onNativeMessage);
+      for (const pending of requests.values()) { clearTimeout(pending.timer); pending.reject(new Error("Adapter stopped")); }
+      requests.clear(); clearInterval(pollTimer); clearInterval(renderTimer);
       subscribers.clear(); host.remove(); console.info("[figgieBot] Stopped; game connection left intact.");
     }
   };
   globalThis.figgieBot = api;
+  el("reconnect").onclick = () => { void api.connectNative(); };
   el("download").onclick = download;
   el("clear").onclick = api.clear;
   el("stop").onclick = api.stop;

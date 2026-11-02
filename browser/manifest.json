@@ -1,12 +1,36 @@
 {
   "manifest_version": 3,
   "name": "Figgie Bot Adapter",
-  "version": "0.2.1",
-  "description": "Observe Figgie events, record sessions, and connect a future trading engine.",
-  "content_scripts": [{
-    "matches": ["https://www.figgie.com/*", "https://figgie.com/*"],
-    "js": ["adapter.js"],
-    "run_at": "document_idle",
-    "world": "MAIN"
-  }]
+  "version": "0.4.1",
+  "description": "Observe Figgie and connect a local Python trading strategy.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.figgie.com/*",
+        "https://figgie.com/*"
+      ],
+      "js": [
+        "relay.js"
+      ],
+      "run_at": "document_idle",
+      "world": "ISOLATED"
+    },
+    {
+      "matches": [
+        "https://www.figgie.com/*",
+        "https://figgie.com/*"
+      ],
+      "js": [
+        "adapter.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ]
 }

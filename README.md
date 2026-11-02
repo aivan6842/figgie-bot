@@ -1,156 +1,211 @@
 # Figgie bot
 
-A browser adapter for Figgie, with a visible activity panel, event recordings, and an interface for a future C++/WebAssembly engine. **No trading strategy or C++ engine is included.** No npm dependencies, build step, or local server are needed to use the adapter.
+A browser adapter connected to a **Python strategy running on your computer**, outside Chrome. No build step, third-party Python packages, or cloud server is required.
 
-## Run it in Chrome
+Your strategy has one entry point:
 
-1. Open `chrome://extensions` and enable **Developer mode**.
-2. Click **Load unpacked**, then select this repository's **`browser` directory**.
-3. Open or reload <https://www.figgie.com/play/>. Log in and enter a private game with bots.
-4. Look for the **Figgie bot · adapter** panel at the bottom right.
-5. Make a bid or offer. **Received** should increase as game events arrive; **Sent** should increase when you submit trading actions. Expand **Recent events** for event names.
-6. Click **Download recording** to save the retained events as JSON.
-
-The panel begins in **Observation / dry run** mode. Installing it does not submit trades. The game keeps its own connection; the adapter attaches listeners to it.
-
-Alternatively, save the entire contents of `browser/adapter.js` as a DevTools **Sources → Snippets** snippet and run it on the game page. Run it again after refreshing the page. This is also useful if your browser does not support the extension's `MAIN` execution world. Do not run it in an extension's isolated console context.
-
-## Update the browser adapter
-
-Changes to `browser/adapter.js` or the C++ interface do not automatically update a running browser tab. For adapter changes, no C++ rebuild is needed:
-
-1. Download any recording you want to keep; refreshing clears the in-memory log.
-2. Open `chrome://extensions` and click **Reload** on **Figgie Bot Adapter**. Make sure the loaded extension points at this repository's `browser` directory.
-3. Refresh the Figgie game tab.
-4. Choose the game's top-level page context in DevTools and verify:
-
-   ```js
-   figgieBot.version       // Expected for this release: "0.2.1"
-   figgieBot.marketState() // Capital S; null until your player state is available
-   ```
-
-If `marketState` is not a function, an older adapter is still loaded or DevTools is in the wrong execution context. If using a DevTools snippet instead of the extension, replace the snippet's contents with the latest `browser/adapter.js`, then run it again. Repeated injection removes the previous adapter's listeners and panel.
-
-Refreshing also unloads any manually attached engine. Load and attach the engine again using the steps below.
-
-## Inspect it in the console
-
-Choose the game's top-level page context in DevTools:
-
-```js
-figgieBot.status()          // Connection, counters, execution state, lookup errors
-figgieBot.marketState()     // Exact input to decide(state)
-figgieBot.snapshot()        // Adapter diagnostics, including lifecycle metadata
-figgieBot.config.console = true // Log each retained event to DevTools
-figgieBot.records()         // Detached copy of retained records
-figgieBot.download()        // Download JSON
-figgieBot.disarm()          // Disable sending, keep observing
-figgieBot.stop()            // Remove adapter listeners and panel; leave game connected
+```python
+def decide(state: dict) -> list[dict]:
+    # Run simulations and return trading actions.
+    return []
 ```
 
-Counters are totals since injection; clearing the log clears retained records and the dropped-record count. The newest 5,000 records are retained by default; exports report how many older records were dropped. A truncated recording is not a complete replay. Download periodically during long sessions.
+The included [`figgie_bot/strategy.py`](figgie_bot/strategy.py) returns no actions. No trading strategy or simulation model has been implemented for you.
 
-Outgoing logging observes the game's actions as well as adapter submissions. A sent event is **not a confirmed fill**. Socket.IO acknowledgements are not captured by catch-all listeners. See [Socket.IO's client API](https://socket.io/docs/v4/client-api/).
+## Project layout
 
-## Engine interface
-
-Your engine has one job:
-
-```cpp
-std::vector<figgie::Action> figgie::decide(const figgie::MarketState& state);
+```text
+figgie_bot/                 Python application
+  strategy.py                Your simulation and decide(state) function
+  server.py                  Local HTTP server and worker cancellation
+  worker.py                  Strategy process and JSON transport
+browser/                     Chrome extension loaded with Load unpacked
+  manifest.json
+  adapter.js                 Game events, market state, and order execution
+  relay.js / background.js   Local server connection
+tests/                      All test code (see below)
+  test_server.py             Python worker/server tests
+  fixtures/                  Test-only Python strategy
+  browser/                   Simulated browser tests and their runners
+    adapter.html             Adapter test page with a fake game socket
+    relay.html               Extension relay test page with a fake server
+    fixtures/                Captured buy/sell protocol examples
+    run_chrome.py           Runs both test pages in Chrome
+    run_jsc.py              Optional Linux runner using a simulated DOM
+docs/                       Protocol reference
 ```
 
-Types are declared in [`cpp/interface.hpp`](cpp/interface.hpp). Implement the function in your own source file. The adapter handles starting/ending rounds, pauses, sockets, and execution. The engine receives your hand/cash, four suits' quotes, the newest 30 public trades, and time remaining. It returns quotes, cancellations, or quote acceptances. Return an empty vector to do nothing.
+The HTML files are **test pages**, not part of the game, server, or installed extension. A browser needs a document to load the adapter and execute JavaScript assertions; these pages provide that document and simulate the external game/server. See [browser test details](tests/browser/README.md).
 
-A JavaScript test double uses exactly the same boundary:
+## Start the Python server
 
-```js
-figgieBot.setEngine({
-  decide(state) {
-    console.log("Decision input:", state);
-    return []; // No strategy implemented.
-  }
-});
-```
-
-You can attach before the game starts. The adapter waits until you are playing an active round, then calls `decide` when relevant market or timer events arrive. It automatically pauses evaluation outside trading. Calls are synchronous, with synchronous event bursts batched into one decision using the latest state. Engine exceptions or malformed results disable evaluation until you attach again or call `figgieBot.resync()`.
-
-Inspect the exact input with `figgieBot.marketState()`. Manually evaluate once with `figgieBot.decideNow()`. Every call creates a `local` **decision** record containing the input, returned actions, and computation time; proposed actions are also logged. The panel shows the decision count and last computation duration. These local measurements exclude network time.
-
-Engine attachment starts in **dry run**. No actions are sent until you explicitly call `figgieBot.arm()` in an active game. Round/lifecycle changes disarm execution; evaluation resumes automatically in dry run when trading becomes active. `figgieBot.disarm()` disables execution while continuing evaluation. `figgieBot.setEngine(null)` detaches the engine.
-
-### Install and activate Emscripten
-
-A C++ build requires `em++`. Install the SDK once:
-
-```bash
-git clone https://github.com/emscripten-core/emsdk.git ~/Desktop/emsdk
-cd ~/Desktop/emsdk
-./emsdk install latest
-./emsdk activate latest
-source ./emsdk_env.sh
-em++ --version
-```
-
-In each new build terminal, activate the installed SDK:
-
-```bash
-source ~/Desktop/emsdk/emsdk_env.sh
-```
-
-See the [official installation instructions](https://emscripten.org/docs/getting_started/downloads.html). If you installed the SDK elsewhere, use that directory's `emsdk_env.sh`.
-
-### Build or rebuild the C++ engine
-
-[`cpp/wasm_bridge.cpp`](cpp/wasm_bridge.cpp) translates the browser's objects to C++ types and your returned actions back to JavaScript. It contains no strategy. Create your own source implementing `figgie::decide`, then build it:
+With uv installed, create the project environment and start the server:
 
 ```bash
 cd ~/Desktop/figgie-bot
-bash tools/build_wasm.sh path/to/your/engine.cpp
+uv sync
+uv run python -m figgie_bot
 ```
 
-Replace the source path with your actual implementation. For example, use `cpp/engine.cpp` if you create your engine there. **Do not pass `cpp/wasm_bridge.cpp`**: the build script already compiles it. No engine implementation is shipped, so compiling the bridge alone is not enough.
+Incoming market states are printed as full, formatted JSON in this terminal **before** computation starts, followed by the completed decision's timing/action count. This includes your hand, cash, all quotes, recent trades, and remaining time. Restart the server after pulling code changes. The extension connects automatically during an active game. If no states appear, check the panel for errors or click **Connect server**.
 
-Run the same build command after changes to the C++ engine, `cpp/interface.hpp`, or `cpp/wasm_bridge.cpp`. It produces a single `dist/engine.js` loader with embedded Wasm. Generated files in `dist` are ignored by Git.
+**Keep this terminal running while using the bot.** The server listens only at `http://127.0.0.1:8765`. It starts a separate Python strategy process on the first decision request. Ctrl+C stops the server and its active strategy process.
 
-### Load a new engine build in the browser
-
-You do not need to reload the extension or game for engine-only changes:
-
-1. In the game's console, detach the previous engine:
-
-   ```js
-   figgieBot.setEngine(null);
-   ```
-
-2. Rebuild using the command above.
-3. In DevTools **Sources → Snippets**, create or update an engine-loader snippet by copying the entire newly generated `dist/engine.js` into it. Run it in the game page context. Rebuilding the file on disk does not update a copied snippet automatically.
-4. Create a fresh Wasm instance and attach it:
-
-   ```js
-   globalThis.figgieEngine = await createFiggieEngine();
-   figgieBot.setEngine(globalThis.figgieEngine);
-   figgieBot.status();
-   ```
-
-5. The engine starts in **dry run**. Inspect the decision logs or call `figgieBot.decideNow()`. To enable execution in your private game, call `figgieBot.arm()` explicitly.
-
-The adapter extension does not automatically load an engine yet. Browser CSP can restrict Wasm compilation even when JavaScript snippets work. Full Wasm compilation and loading must be verified with Emscripten and the game browser.
-
-For a different future Wasm wrapper that accepts/returns JSON strings, use `figgieBot.setEngineJson(decideJson)`. It receives serialized market state and must synchronously return a JSON array string. The supplied Embind bridge uses objects directly and needs no JSON wrapper.
-
-See [the full input/output contract](docs/protocol.md).
-
-## Verify locally
+To use a different strategy file:
 
 ```bash
-python3 tools/test_browser.py
+uv run python -m figgie_bot --strategy path/to/your/strategy.py
 ```
 
-This uses installed Chrome/Chromium and a temporary localhost test server, with no package installation. It tests a **simulated** Socket.IO connection, not the live Figgie service. You can also serve the repository with `python3 -m http.server 8000` and open `http://localhost:8000/tests/harness.html`.
+uv manages dependencies in `pyproject.toml` and `uv.lock`, with the local environment in `.venv/` (ignored by Git). `.python-version` selects Python 3.14, matching the interpreter available for this setup; the project supports Python 3.10 or newer. `uv sync` creates or updates the environment, and `uv run` uses it without manual activation.
 
-On Linux with `libjavascriptcoregtk-4.1.so.0` installed, `python3 tools/test_runtime.py` runs the same assertions with a mock DOM and virtual timers. This works in environments that cannot launch Chrome or bind localhost; it does not verify actual rendering or extension injection.
+Add simulation dependencies with `uv add PACKAGE_NAME`; uv updates both project metadata and the lockfile. Commit those files, not `.venv/`. The strategy worker uses the same interpreter/environment as the server, so installed packages are available to your strategy. There are no third-party dependencies by default.
 
-The production adapter was derived from the supplied `index-d50aec6c2f33a137a6664a207bf1cbfa.js`. Figgie has no stable integration API here; future bundles can change module IDs and message shapes. Follow the troubleshooting guidance in [docs/protocol.md](docs/protocol.md).
+If you prefer an activated shell, run `source .venv/bin/activate`, then `python -m figgie_bot`.
 
-Recordings include game data and may include player names and encrypted player-state fields. Common credential fields are omitted recursively; that is not a guarantee against every possible future secret field. Keep recordings private. The adapter has no analytics, network client, or external asset dependencies.
+## Load the browser adapter
+
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Click **Load unpacked** and select this repository's **`browser` directory**.
+3. Open or refresh <https://www.figgie.com/play/> and enter a private game with bots.
+4. The bottom-right **Figgie bot · adapter** panel shows connection status and received/sent event counters. Manual trading is logged even with the strategy disconnected.
+5. The extension automatically connects to the running Python server when your player enters an active round. No console command is needed. Its decision count should increase, and the terminal should print received states.
+
+The adapter always starts in **dry run**, submitting no orders. The default strategy returns an empty action list. If the server isn't running yet or loses its connection, the adapter retries every five seconds while a game is active. Successful reconnection remains in dry run. You can also click **Connect server** in the panel to retry immediately.
+
+Strategy errors and invalid actions stop evaluation until you fix the issue and click **Connect server**. They are not automatically retried. `figgieBot.disconnectNative()` explicitly pauses both automatic requests and retries until you reconnect or reload the page.
+
+`connectNative()` remains an optional console API for connecting to the local Python server. `nativeEnabled` means requests are enabled, not that a request has succeeded; a completed decision and an empty `warning` confirm a successful request. The current extension version is `0.4.1`.
+
+The extension uses an isolated relay and service worker to reach localhost. Its localhost host permission is required. A standalone adapter snippet can observe events, but local strategy requests require the extension relay. See [Chrome's network-request documentation](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests).
+
+## Write your Python strategy
+
+Edit [`figgie_bot/strategy.py`](figgie_bot/strategy.py). Your `decide(state)` function receives:
+
+- `state['self']`: your seat ID, cash, and hand counts for all four suits.
+- `state['quotes']`: each suit's bid, offer, and last traded price.
+- `state['recentTrades']`: up to 30 public trades, newest first.
+- `state['timeRemainingSeconds']`: remaining round time, or `None` when unavailable.
+
+Unavailable quotes/prices are `None`. Match lifecycle, socket messages, and quote IDs stay in the adapter. Return a list of actions:
+
+```python
+# Post a bid:
+{"kind": "quote", "suit": "hearts", "side": "bid", "price": 8}
+
+# Cancel your offer:
+{"kind": "cancel", "suit": "hearts", "side": "offer"}
+
+# Buy an existing offer at the price in the input state:
+{"kind": "take", "suit": "hearts", "side": "offer", "price": 8}
+
+# Sell into an existing bid:
+{"kind": "take", "suit": "hearts", "side": "bid", "price": 8}
+```
+
+These are action shapes, not a recommended strategy. Return `[]` to do nothing. Start with at most one action per decision; the adapter has a 100ms submission rate limit. Prices must be integer chips from 1 to 99. `decide` must be a regular synchronous function, not an `async def` coroutine.
+
+Ordinary `print()` calls from your strategy and import-time code are redirected to the server terminal, preserving the worker's JSON transport. Exceptions print a traceback there and disarm browser execution. `computeMs` measures `decide`, excluding interpreter startup/imports; `roundTripMs` also includes startup, imports, transport, and bridge overhead.
+
+The worker imports your strategy once and reuses it for completed consecutive requests. Keep decisions based on the supplied state; Python globals and imported modules may be lost when computation is cancelled.
+
+## New states cancel old computations
+
+When a newer state arrives during a calculation, the server **kills the old strategy process and starts a new process for the latest state**. It does not wait for the old simulation to finish. Request versions reject older requests arriving late, and the browser ignores obsolete responses.
+
+This keeps the simple `decide(state)` interface and forcibly interrupts CPU-bound Python. It also **resets globals, caches, random generator state, and imported modules**. Python interpreter startup and imports repeat after cancellation; include that overhead when measuring end-to-end decision latency. The server remains running throughout. Do not launch independent simulation subprocesses from your strategy yet: cancellation manages the strategy worker, not an arbitrary descendant process tree.
+
+Quote updates, trades, and quote removals/cancellations trigger strategy requests. Synchronous market-event bursts are combined into one latest-state request. Timer ticks and profile updates do not start or interrupt computations. Time remaining is still included, using the latest value, when a market update is sent. Initial connection, round start/resume, and reconnection can also seed a decision. During busy markets, long simulations may be repeatedly interrupted, so measure how many decisions actually finish. Responses older than 1,000ms are discarded by default:
+
+```js
+figgieBot.config.maxDecisionAgeMs = 1000
+```
+
+The server's hard timeout covers strategy startup/imports, input delivery, and computation; its default is 10 seconds:
+
+```bash
+uv run python -m figgie_bot --timeout 5
+```
+
+Keep this below the extension's 12-second timeout (the page timeout is 15 seconds). A timeout terminates the worker and reports an error. One server manages one active computation globally; use one trading tab, since another tab's newer request also cancels existing work.
+
+## Inspect and control the bot
+
+```js
+figgieBot.marketState()        // Exact decision input; null until your player is present
+figgieBot.snapshot()           // Adapter diagnostics, including round/lifecycle metadata
+figgieBot.status()             // Local status, errors, compute and round-trip timings
+figgieBot.config.console = true // Log retained events to DevTools
+await figgieBot.decideNow()    // New local decision; supersedes existing work
+figgieBot.records()            // Detached retained records
+figgieBot.download()           // Save recording as JSON
+figgieBot.disarm()             // Continue computing, disable trading
+figgieBot.disconnectNative()   // Stop sending states; ignore outstanding responses
+figgieBot.stop()               // Remove adapter listeners/panel; leave game socket intact
+```
+
+Disconnecting the browser adapter does not stop a calculation already running on the server; it will finish, be superseded, time out, or stop when you stop the server. Returned actions cannot execute after disconnect.
+
+When ready to allow orders in your private game:
+
+```js
+figgieBot.arm()
+```
+
+Connection failures, pauses, round changes, and disconnects disarm execution. Connection failures retry automatically in dry run. For strategy errors, fix the code, restart the server, then click **Connect server**. This also reconnects in dry run. Arming requires an active player round; a decision started before arming cannot later execute as an armed decision.
+
+## After editing your Python strategy
+
+No compilation is needed. If you have armed order execution, call `figgieBot.disarm()` before editing.
+
+1. Stop the server terminal with **Ctrl+C**.
+2. Edit your strategy and restart:
+
+   ```bash
+   uv run python -m figgie_bot
+   ```
+
+   Include `--strategy path/to/your/strategy.py` if using a different file.
+
+3. The extension automatically retries a lost server connection. If evaluation stopped on a strategy error, click **Connect server** after fixing it. Inspect dry-run decisions before explicitly arming again.
+
+There is no automatic file watcher. Restarting ensures Python imports the updated strategy and supporting modules. **Strategy-only edits require no extension reload or game refresh.**
+
+## Reload after adapter changes
+
+1. Download recordings you want to keep; refreshing clears the in-memory log.
+2. Open `chrome://extensions` and **Reload** Figgie Bot Adapter. It must point at this repository's `browser` directory. Accept the localhost permission if Chrome requests it.
+3. Refresh the game tab.
+4. Start or enter a game with the Python server running. The extension connects automatically.
+
+For optional console checks, `figgieBot.version` should be `"0.4.1"`, and `figgieBot.marketState()` (capital S) shows the current strategy input.
+
+If those methods are missing, an older adapter is loaded or DevTools is in the wrong context. Remove older manually run adapter snippets. An unavailable player state returns `null`. Strategies run through the local server connection.
+
+## Recordings and tests
+
+Click **Download recording** or use `figgieBot.download()`. Events are retained in tab memory, with the newest 5,000 records kept. Refreshing/closing loses them. Clearing the log clears retained records; counters remain totals since injection.
+
+- `in`: game server events.
+- `out`: game-client requests, including manual actions and housekeeping.
+- `local`: decision inputs/outputs, timings, superseded work, and errors.
+
+A sent request is not a confirmed fill. Common credential fields are omitted, but recordings still contain game data; keep them private.
+
+Python tests need no compiler or socket access:
+
+```bash
+uv run python -m unittest discover -s tests -v
+```
+
+They exercise real worker processes: state/action translation, Python prints, exceptions, cancellation, version ordering, timeouts, and the existing HTTP handler contract.
+
+Browser tests simulate the game and local relay, including four captured manual buy/sell executions. With installed Chrome/Chromium, run `uv run python tests/browser/run_chrome.py` to execute both HTML test pages. On Linux with `libjavascriptcoregtk-4.1.so.0`, run without Chrome or a local HTTP server:
+
+```bash
+uv run python tests/browser/run_jsc.py
+uv run python tests/browser/run_jsc.py tests/browser/relay.html
+```
+
+Mocks do not verify actual Chrome permissions or network transport. The game integration derives from the supplied Figgie bundle, whose module IDs can change. See [the protocol guide](docs/protocol.md).

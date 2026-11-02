@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><title>Extension relay tests</title><pre id="result">Running…</pre>
+<script>
+let backgroundListener, fetchError=false, httpError=false;
+const calls=[], responses=[];
+globalThis.chrome={runtime:{id:'test-extension',onMessage:{addListener(f){backgroundListener=f;}},sendMessage(message,callback){backgroundListener(message,{id:'test-extension',url:'https://www.figgie.com/play/',frameId:0},callback);}}};
+globalThis.fetch=async(url,options)=>{
+ calls.push({url,options});if(fetchError)throw new Error('offline');
+ return {ok:!httpError,status:503,json:async()=>httpError?{error:'strategy failed'}:({actions:[],computeMs:2})};
+};
+if(typeof AbortController==='undefined')globalThis.AbortController=class{constructor(){this.signal={};}abort(){}};
+window.addEventListener('message',e=>{if(e.data?.channel==='figgie-native-v1' && e.data.kind==='response')responses.push(e.data);});
+</script>
+<script src="../../browser/background.js"></script>
+<script src="../../browser/relay.js"></script>
+<script>
+(async()=>{
+ const results=[];const tick=()=>new Promise(r=>setTimeout(r,0));
+ function check(ok,label){if(!ok)throw new Error(label);results.push('PASS '+label);}
+ try{
+  window.postMessage({channel:'figgie-native-v1',kind:'request',id:'one',clientId:'test-client',version:1,state:{schemaVersion:1}},location.origin);
+  await tick();await tick();await tick();
+  check(calls.length===1 && calls[0].url==='http://127.0.0.1:8765/decide','relay uses fixed localhost endpoint');
+  check(calls[0].options.headers['X-Figgie-Bridge']==='1' && JSON.parse(calls[0].options.body).state.schemaVersion===1,'extension sends expected header and state');
+  check(responses[0].id==='one' && responses[0].computeMs===2,'response preserves request identity');
+  let rejected;
+  backgroundListener({type:'figgie-native-v1',state:{}},{id:'test-extension',url:'https://evil.example/',frameId:0},r=>rejected=r);
+  check(!!rejected.error && calls.length===1,'background rejects non-Figgie senders');
+  backgroundListener({type:'figgie-native-v1',state:{}},{id:'test-extension',url:'https://www.figgie.com/play/',frameId:1},r=>rejected=r);
+  check(!!rejected.error && calls.length===1,'background rejects subframe senders');
+  backgroundListener({type:'figgie-native-v1',clientId:'test-client',version:1,state:{}},{id:'test-extension',url:'https://www.figgie.com/play/',frameId:0},r=>rejected=r);
+  check(rejected.cancelled && calls.length===1,'older extension requests cannot replace newer states');
+  fetchError=true;
+  window.postMessage({channel:'figgie-native-v1',kind:'request',id:'two',clientId:'test-client',version:2,state:{}},location.origin);
+  await tick();await tick();await tick();
+  check(responses.at(-1).id==='two' && responses.at(-1).error.includes('offline') && responses.at(-1).errorCode==='connection','connection errors reach page');
+  fetchError=false;httpError=true;
+  window.postMessage({channel:'figgie-native-v1',kind:'request',id:'three',clientId:'test-client',version:3,state:{}},location.origin);
+  await tick();await tick();await tick();
+  check(responses.at(-1).errorCode==='strategy','strategy errors are distinct from connection errors');
+  document.getElementById('result').textContent=results.join('\n')+'\nALL PASSED';
+ }catch(error){document.getElementById('result').textContent=results.join('\n')+'\nFAIL '+error.message+'\n'+error.stack;}
+})();
+</script>
