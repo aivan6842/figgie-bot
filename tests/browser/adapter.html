@@ -7,7 +7,7 @@ class MockSocket {
  onAnyOutgoing(f){this.out.add(f);} offAnyOutgoing(f){this.out.delete(f);}
  on(n,f){if(!this.listeners.has(n))this.listeners.set(n,new Set());this.listeners.get(n).add(f);}
  off(n,f){this.listeners.get(n)?.delete(f);}
- emit(name,payload){this.emitted.push({name,payload});for(const f of this.out)f(name,payload);}
+ emit(name,payload){this.emitted.push({name,payload,at:performance.now()});for(const f of this.out)f(name,payload);}
  receive(name,payload){for(const f of this.listeners.get(name)||[])f(payload);for(const f of this.any)f(name,payload);}
 }
 let socket=new MockSocket();
@@ -33,7 +33,7 @@ window.addEventListener('message', e=>{
  async function request(){await tick();check(nativeMock.pending.length===1,'one native request pending');return nativeMock.pending.shift();}
  async function finish(p,result={actions:[],computeMs:3}){const req=await request();nativeMock.reply(req,result);return await p;}
  try{
-  check(figgieBot.version==='0.4.1','native adapter version');
+  check(figgieBot.version==='0.6.0','native adapter version');
   check(figgieBot.status().nativeEnabled && !figgieBot.status().armed,'automatically enabled in dry run by default');
   check(typeof figgieBot.setEngine==='undefined','no browser-engine entry point');
   check(!JSON.stringify(figgieBot.marketState()).includes('tradeId') && !JSON.stringify(figgieBot.marketState()).includes('999'),'engine state excludes IDs and hidden hands');
@@ -68,6 +68,77 @@ window.addEventListener('message', e=>{
   const idleCount=nativeMock.count;
   socket.receive('onDecrementTimer',{currentTimeLeft:98});await tick();await tick();
   check(nativeMock.count===idleCount && !figgieBot.status().busy,'timer ticks do not start idle computations');
+  const multiple=[{kind:'quote',suit:'hearts',side:'bid',price:4},{kind:'cancel',suit:'clubs',side:'bid'}];
+  const beforeBatch=socket.emitted.length;
+  p=figgieBot.decideNow();await finish(p,{actions:multiple,computeMs:1});
+  check(socket.emitted.length===beforeBatch,'dry run accepts multiple actions without submitting them');
+  figgieBot.arm();p=figgieBot.decideNow();
+  await finish(p,{actions:multiple,computeMs:1});
+  check(socket.emitted.length===beforeBatch+2 && socket.emitted.at(-2).name==='setTradeValue' && socket.emitted.at(-1).name==='cancelTrade','armed batch executes multiple actions in order');
+  check(socket.emitted.at(-1).at-socket.emitted.at(-2).at>=100,'batch execution respects submission rate limit');
+  figgieBot.disarm();
+
+  // A market update between orders invalidates the unsent remainder.
+  figgieBot.arm();p=figgieBot.decideNow();
+  const interrupted=await request();nativeMock.reply(interrupted,{actions:multiple,computeMs:1});
+  const beforeInterrupted=socket.emitted.length;
+  await new Promise(r=>setTimeout(r,110));
+  check(socket.emitted.length===beforeInterrupted+1,'first order submitted before market changes');
+  socket.receive('onEventSetTradeValue',{});await tick();await tick();
+  const replacement=await request();nativeMock.reply(replacement,{actions:[],computeMs:1});
+  await p;await tick();
+  check(socket.emitted.length===beforeInterrupted+1,'market update drops unsent actions from the old decision');
+  check(figgieBot.records().some(r=>r.event==='batchDiscarded'),'discarded batch remainder is logged');
+  figgieBot.disarm();
+
+  // Pending acceptances cannot reuse resources or accept the same quote twice.
+  store.players[0].chipCount=15;
+  store.tradeRow.clubs={offer:{seatId:1,price:11,tradeId:'clubs-offer'}};
+  const beforeBudget=socket.emitted.length;
+  figgieBot.arm();p=figgieBot.decideNow();
+  await finish(p,{actions:[{kind:'take',suit:'hearts',side:'offer',price:11},{kind:'take',suit:'clubs',side:'offer',price:11}],computeMs:1});
+  check(socket.emitted.length===beforeBudget+1,'batch does not spend the same cash twice before confirmations');
+  figgieBot.disarm();store.players[0].chipCount=350;
+  const beforeDuplicate=socket.emitted.length;
+  figgieBot.arm();p=figgieBot.decideNow();
+  await finish(p,{actions:[{kind:'take',suit:'hearts',side:'offer',price:11},{kind:'take',suit:'hearts',side:'offer',price:11}],computeMs:1});
+  check(socket.emitted.length===beforeDuplicate+1,'batch does not accept the same quote twice');
+  figgieBot.disarm();
+  socket.emitted=[];
+  const panel=document.querySelector('#figgie-bot-panel').shadowRoot;
+  const toggle=panel.getElementById('dry-run');
+  const mode=panel.getElementById('execution-mode');
+  toggle.checked=true;toggle.onchange();
+  check(toggle.checked && figgieBot.status().dryRun && mode.textContent.includes('DRY RUN'),'widget starts in dry run and explains that actions are logged only');
+  // Switching live invalidates results calculated before the toggle changed.
+  p=figgieBot.decideNow();const previousDryRun=await request();
+  toggle.checked=false;toggle.onchange();
+  const liveRequest=await request();
+  check(!toggle.checked && figgieBot.status().armed && mode.textContent.includes('LIVE'),'widget turns live mode on without console calls');
+  nativeMock.reply(previousDryRun,{actions:[{kind:'quote',suit:'hearts',side:'bid',price:4}],computeMs:1});await p;
+  check(socket.emitted.length===0,'entering live mode does not execute an old dry-run result');
+  nativeMock.reply(liveRequest,{actions:[{kind:'quote',suit:'hearts',side:'bid',price:4}],computeMs:1});
+  await new Promise(r=>setTimeout(r,110));
+  check(socket.emitted.length===1,'fresh live decision submits an action');
+  p=figgieBot.decideNow();const beforeDisable=await request();
+  toggle.checked=true;toggle.onchange();
+  nativeMock.reply(beforeDisable,{actions:[{kind:'quote',suit:'hearts',side:'bid',price:5}],computeMs:1});await p;
+  check(socket.emitted.length===1 && toggle.checked && !figgieBot.status().armed,'widget dry-run toggle blocks in-flight live results');
+  p=figgieBot.decideNow();await finish(p,{actions:multiple,computeMs:1});
+  check(socket.emitted.length===1 && figgieBot.status().nativeEnabled,'dry run keeps computing without submitting');
+  await new Promise(r=>setTimeout(r,110));
+  const beforeToggleBatch=socket.emitted.length;
+  toggle.checked=false;toggle.onchange();
+  const liveBatch=await request();nativeMock.reply(liveBatch,{actions:multiple,computeMs:1});
+  await tick();await tick();
+  toggle.checked=true;toggle.onchange();
+  await new Promise(r=>setTimeout(r,110));
+  check(socket.emitted.length===beforeToggleBatch+1,'returning to dry run cancels unsent actions in a live batch');
+  store.isPaused=true;
+  toggle.checked=false;toggle.onchange();
+  check(toggle.checked && toggle.disabled && !figgieBot.status().armed,'widget cannot enable live execution outside an active round');
+  toggle.checked=true;toggle.onchange();store.isPaused=false;figgieBot.resync();
+  socket.emitted=[]; // Preserve the existing disarm/disconnect assertions below.
   figgieBot.arm();p=figgieBot.decideNow();
   figgieBot.disarm();await finish(p,{actions:[{kind:'take',suit:'hearts',side:'offer',price:11}],computeMs:1});
   check(socket.emitted.length===0,'disarm invalidates in-flight results');
@@ -117,6 +188,7 @@ window.addEventListener('message', e=>{
   store.matchState=2;socket.receive('onMatchStarted',{});await tick();await tick();
   const started=await request();nativeMock.reply(started,{actions:[],computeMs:1});await tick();await tick();
   check(figgieBot.status().decisions===1 && !figgieBot.status().armed,'starting a game connects automatically without console');
+  check(document.querySelector('#figgie-bot-panel').shadowRoot.getElementById('dry-run').checked,'reloading resets the widget to dry run');
   figgieBot.stop();
   document.getElementById('result').textContent=results.join('\n')+'\nALL PASSED';
  }catch(error){document.getElementById('result').textContent=results.join('\n')+'\nFAIL '+error.message+'\n'+error.stack;}

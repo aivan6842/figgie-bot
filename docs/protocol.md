@@ -31,7 +31,9 @@ Local `snapshot` records capture adapter state at attachment; `marketState` reco
 
 ## Decision interface (market state schema version 1)
 
-A strategy implements only `decide(state)`, returning a list of actions synchronously. No `reset`, `onEvent`, or lifecycle callbacks are required. The default Python implementation is `figgie_bot/strategy.py`, loaded by `figgie_bot/worker.py` in a separate process.
+A strategy implements `decide(state: MarketState) -> list[Action]` synchronously, using models from `figgie_bot.models`. The Python strategy receives immutable dataclass instances and returns a list of `QuoteAction`, `CancelAction`, and/or `TakeAction` instances. `[]` means no action; `None`, bare actions, and dictionaries are rejected. The whole list is validated before any actions are submitted. No `reset`, `onEvent`, or lifecycle callbacks are required. The default observation strategy is `strategies/observe.py` (the threshold strategy is `strategies/simple.py`), loaded by `figgie_bot/worker.py` in a separate process.
+
+The JSON below is the **transport format**, not the Python strategy object. The worker converts it to typed models, mapping camelCase names to snake_case fields.
 
 ```js
 {
@@ -85,7 +87,7 @@ POST bodies contain `{clientId, version, state}`. A successful reply is `{action
 
 **A newer valid request kills the process computing the older request and starts a fresh process.** A completed idle process can be reused by the next request. Cancellation is process-level rather than cooperative. Python interpreter startup and strategy imports repeat after cancellation. Process-local caches and state are lost on cancellation. Stdio is reserved for transport. The Python worker redirects ordinary strategy prints to stderr.
 
-The Python worker uses JSON lines `{id, state}` and `{id, actions, computeMs}`; the server validates results before sending them to the browser. It imports a file defining `decide(state)` once per worker lifetime and uses the server's Python interpreter/environment. Python dictionaries retain the browser's string keys and `None` values. These are transport details; strategy code does not implement them. The Python setup requires no compiler or third-party packages.
+The Python worker uses JSON lines `{id, state}` and `{id, actions, computeMs}`; the server validates results before sending them to the browser. It imports a file defining `decide(state)` once per worker lifetime and uses the server's Python interpreter/environment. The worker parses JSON into `MarketState`, `PlayerState`, `SuitMap`, `Market`, `Quote`, and `Trade` models before calling the strategy; the typed decision is serialized back to the unchanged browser JSON format. The `actions` array contains the serialized ordered list, limited to 64 entries. An empty strategy list becomes `actions: []`. Missing quotes/times become `None`, and public trade history becomes an immutable tuple. The server uses the same model parser to reject invalid states before starting or cancelling work. These are transport details; strategy code does not implement them. The Python setup requires no compiler or third-party packages.
 
 The browser accepts only the latest response from the current execution epoch and game context. It rejects results if market data changed, the round is no longer active, or round-trip age exceeds `config.maxDecisionAgeMs` (default 1,000ms). It also rechecks private quote identities at execution. Timer updates neither supersede computation nor invalidate the market revision. Local `computationSuperseded` and `decisionDiscarded` records explain obsolete work. The server owns one computation globally; use one game tab.
 
@@ -93,13 +95,13 @@ The local connection is enabled automatically at page load and starts requesting
 
 ### Debugging decisions
 
-`figgieBot.marketState()` exposes the exact input. The extension enables dry-run evaluation automatically. `await figgieBot.connectNative()` is an optional immediate reconnect; `await figgieBot.decideNow()` explicitly sends a fresh request and supersedes previous computation. `figgieBot.arm()` enables execution only for decisions started while armed.
+`figgieBot.marketState()` exposes the exact input. The extension enables dry-run evaluation automatically. `await figgieBot.connectNative()` is an optional immediate reconnect; `await figgieBot.decideNow()` explicitly sends a fresh request and supersedes previous computation. The widget's checked **Dry run** checkbox logs decisions without submitting them; unchecking arms the active round and requests a new decision. Checking again disarms immediately and invalidates older results and unsent batch actions. Already submitted quotes remain until filled/cancelled. Lifecycle changes and errors return the checkbox to checked, and live mode is not persisted. `figgieBot.arm()`/`disarm()` remain equivalent console controls, with `status().dryRun` exposing the current mode.
 
 A completed current decision creates a `local decision` record with `{state, actions, computeMs, roundTripMs, stale}`. Older superseded replies are ignored. Server terminal output reports completed decision compute time and action count. Diagnostic payload limits still apply. Earlier raw recordings do not acquire new decision fields retroactively.
 
 ## Actions
 
-Actions contain no game lifecycle identifiers. The adapter adds the current match ID, your seat, and counterparties when sending.
+The examples below show serialized actions for the browser. Python strategies return a list of typed action objects instead of raw dictionaries; the worker owns this serialization. Actions contain no game lifecycle identifiers. The adapter adds the current match ID, your seat, and counterparties when sending.
 
 ```js
 // Post a bid or offer.
@@ -115,9 +117,9 @@ Actions contain no game lifecycle identifiers. The adapter adds the current matc
 {kind: "take", suit: "hearts", side: "bid", price: 8}
 ```
 
-Prices must be integer chips from 1 to 99. `take` must include the quote's current price. The adapter retains quote IDs privately, checks that the original quote has not changed (even at the same price), and supplies the current trade ID to the server. Quote IDs do not enter the engine input or output. Return `[]` for no action. For low-level debugging only, `figgieBot.execute(action)` still requires an explicit `matchId` and an armed adapter; engine decisions do not.
+Prices must be integer chips from 1 to 99. `take` must include the quote's current price. The adapter retains quote IDs privately, checks that the original quote has not changed (even at the same price), and supplies the current trade ID to the server. Quote IDs do not enter the engine input or output. Return `[]` from the Python strategy for no action. For low-level debugging only, `figgieBot.execute(action)` still requires an explicit `matchId` and an armed adapter; engine decisions do not.
 
-The adapter derives your seat and counterparties from the current state. It checks connection, active round, chips/cards, own quotes, and current price/trade ID. It limits execution to one action per 100ms; a burst triggers an error and disarms engine execution instead of queuing stale decisions. Keep the engine to one action per event initially. This rate limit is configurable in code, not a measured game requirement.
+The adapter derives your seat and counterparties from the current state. It checks connection, active round, chips/cards, own quotes, and current price/trade ID. It paces list execution to one submission per 100ms, preserving the strategy's order. Before each submission it rechecks the originating request version, market revision, game/round, execution epoch, arming state, and maximum decision age. A newer state, disarm, or expiry discards the unsent remainder and logs `batchDiscarded`. Each acceptance revalidates the original private quote ID. Submitted acceptances reserve original cash/cards within the batch; pending fills do not add resources. Repeated acceptances of the same quote and insufficient remaining resources are skipped with `actionSkipped`. Lists are not atomic: some orders may already have been sent when a later one is discarded. The rate limit is configurable in code, not a measured game requirement.
 
 | Action | Socket.IO event | Payload |
 | --- | --- | --- |

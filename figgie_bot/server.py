@@ -12,6 +12,8 @@ import sys
 import threading
 import time
 
+from figgie_bot.models import MarketState
+
 SUITS = ('spades', 'clubs', 'diamonds', 'hearts')
 KINDS = ('quote', 'cancel', 'take')
 SIDES = ('bid', 'offer')
@@ -24,39 +26,8 @@ def integer(n, low=0, high=1000000000):
     return n
 
 
-def validate_time(value):
-    if value is not None and (type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= 1000000):
-        raise ValueError('Invalid remaining time')
-
-
-def validate_state(state):
-    if not isinstance(state, dict) or type(state.get('schemaVersion')) is not int or state['schemaVersion'] != 1:
-        raise ValueError('Unsupported market state schema')
-    me = state['self']
-    integer(me['seatId'], high=4)
-    integer(me['cash'])
-    for suit in SUITS:
-        integer(me['hand'][suit], high=40)
-        market = state['quotes'][suit]
-        for side in SIDES:
-            quote = market[side]
-            if quote is not None:
-                integer(quote['seatId'], high=4)
-                integer(quote['price'], 1, 99)
-        if market['lastPrice'] is not None:
-            integer(market['lastPrice'], 1, 99)
-    validate_time(state['timeRemainingSeconds'])
-    trades = state['recentTrades']
-    if not isinstance(trades, list) or len(trades) > 30:
-        raise ValueError('Invalid trade list')
-    for trade in trades:
-        if trade['suit'] not in SUITS:
-            raise ValueError('Invalid trade suit')
-        integer(trade['price'], 1, 99)
-        for role in ('buyer', 'seller'):
-            if trade[role] is not None:
-                integer(trade[role], high=4)
-        validate_time(trade['timeRemainingSeconds'])
+def validate_state(state: object) -> None:
+    MarketState.from_wire(state)
 
 
 class Cancelled(RuntimeError):
@@ -94,7 +65,7 @@ class PythonEngine:
         if type(compute_ms) not in (int, float) or not math.isfinite(compute_ms) or compute_ms < 0:
             raise RuntimeError('Python strategy returned invalid timing')
         if not isinstance(actions, list) or len(actions) > 64:
-            raise RuntimeError('Python strategy must return at most 64 actions')
+            raise RuntimeError('Python strategy may produce at most 64 actions per state')
         normalized = []
         for action in actions:
             if not isinstance(action, dict) or action.get('kind') not in KINDS or action.get('suit') not in SUITS or action.get('side') not in SIDES:
@@ -256,13 +227,13 @@ def handler_for(engine):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--strategy', type=pathlib.Path, help='Python file defining decide(state); default: figgie_bot/strategy.py')
+    parser.add_argument('--strategy', type=pathlib.Path, help='Python file defining decide(state); default: strategies/observe.py')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--timeout', type=float, default=10, help='hard computation timeout in seconds')
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('--timeout must be positive and finite')
-    strategy = args.strategy or pathlib.Path(__file__).with_name('strategy.py')
+    strategy = args.strategy or pathlib.Path(__file__).resolve().parents[1] / 'strategies/observe.py'
     if not strategy.is_file():
         parser.error(f'Python strategy file not found: {strategy}')
     engine = PythonEngine(strategy, args.timeout)

@@ -30,17 +30,36 @@ class PythonTests(unittest.TestCase):
 
     def test_roundtrip_prints_do_not_corrupt_protocol_and_idle_worker_reused(self):
         result = self.engine.decide(state())
-        self.assertEqual(result['actions'], [
-            {'kind':'quote','suit':'clubs','side':'bid','price':4},
-            {'kind':'cancel','suit':'diamonds','side':'offer'},
-            {'kind':'take','suit':'hearts','side':'offer','price':10}])
+        self.assertEqual(result['actions'], [{'kind':'take','suit':'hearts','side':'offer','price':10}])
         process = self.engine.process
         self.engine.decide(state())
         self.assertIs(process,self.engine.process)
         self.assertGreaterEqual(result['computeMs'],0)
 
+    def test_single_action_variants(self):
+        for cash, expected in [
+            (994, {'kind':'quote','suit':'clubs','side':'bid','price':4}),
+            (993, {'kind':'cancel','suit':'diamonds','side':'offer'}),
+            (992, {'kind':'take','suit':'spades','side':'bid','price':8}),
+        ]:
+            with self.subTest(cash=cash):
+                raw = state(); raw['self']['cash'] = cash
+                self.assertEqual(self.engine.decide(raw)['actions'], [expected])
+
+    def test_worker_returns_multiple_actions(self):
+        reply = {'id':1,'computeMs':1,'actions':[
+            {'kind':'cancel','suit':'hearts','side':'bid'},
+            {'kind':'cancel','suit':'clubs','side':'bid'},
+        ]}
+        self.assertEqual(self.engine.decode_response(json.dumps(reply),1)['actions'],reply['actions'])
+        raw = state(); raw['self']['cash'] = 991
+        self.assertEqual(self.engine.decide(raw)['actions'], [
+            {'kind':'quote','suit':'clubs','side':'bid','price':4},
+            {'kind':'cancel','suit':'diamonds','side':'offer'},
+        ])
+
     def test_default_observer(self):
-        engine = PythonEngine(ROOT/'figgie_bot/strategy.py')
+        engine = PythonEngine(ROOT/'strategies/observe.py')
         try: self.assertEqual(engine.decide(state())['actions'],[])
         finally: engine.close()
 
@@ -57,7 +76,7 @@ class PythonTests(unittest.TestCase):
             time.sleep(0.001)
         self.assertIsNotNone(self.engine.active)
         old=self.engine.active['process']
-        self.assertEqual(len(self.engine.decide(state(),'tab',2)['actions']),3)
+        self.assertEqual(len(self.engine.decide(state(),'tab',2)['actions']),1)
         thread.join(2)
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(failures),1)
@@ -67,18 +86,18 @@ class PythonTests(unittest.TestCase):
         with self.assertRaises(Cancelled): self.engine.decide(state(),'tab',1)
 
     def test_errors_and_invalid_actions_stop_worker(self):
-        for cash, error_type in ((998,RuntimeError),(997,ValueError),(996,RuntimeError)):
+        for cash, error_type in ((998,RuntimeError),(997,RuntimeError),(996,RuntimeError),(995,RuntimeError)):
             s=state();s['self']['cash']=cash
             with self.assertRaises(error_type): self.engine.decide(s)
             self.assertIsNone(self.engine.process)
-        self.assertEqual(len(self.engine.decide(state())['actions']),3)
+        self.assertEqual(len(self.engine.decide(state())['actions']),1)
 
     def test_timeout_and_restart(self):
         s=state();s['self']['cash']=999;self.engine.timeout=0.1
         with self.assertRaises(TimeoutError): self.engine.decide(s)
         self.assertIsNone(self.engine.process)
         self.engine.timeout=10
-        self.assertEqual(len(self.engine.decide(state())['actions']),3)
+        self.assertEqual(len(self.engine.decide(state())['actions']),1)
 
     def test_import_timeout_also_covers_input_writes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -113,7 +132,7 @@ class PythonTests(unittest.TestCase):
         self.assertIn('action(s)', decision)
         self.assertEqual(statuses,[200])
         response=json.loads(handler.wfile.getvalue())
-        self.assertEqual(len(response['actions']),3)
+        self.assertEqual(len(response['actions']),1)
         self.assertIn('computeMs',response)
         self.assertIn('bridgeMs',response)
 

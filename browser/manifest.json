@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Figgie Bot Adapter",
-  "version": "0.4.1",
+  "version": "0.6.0",
   "description": "Observe Figgie and connect a local Python trading strategy.",
   "content_scripts": [
     {

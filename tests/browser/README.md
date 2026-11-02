@@ -2,7 +2,7 @@
 
 These tests check the extension without placing orders in a real Figgie game. Nothing in this directory is loaded by the production extension manifest.
 
-- **`adapter.html`** loads the real `browser/adapter.js` into a page with a fake Figgie store, socket, and local strategy transport. It checks market-state normalization, automatic connection/retry, dry run, async results, superseded computations, disarming, timer filtering, and four recorded buy/sell packet mappings.
+- **`adapter.html`** loads the real `browser/adapter.js` into a page with a fake Figgie store, socket, and local strategy transport. It checks market-state normalization, automatic connection/retry, dry run, async results, superseded computations, the dry-run/live widget toggle, disarming, paced multi-action execution, stale-batch/resource checks, timer filtering, and four recorded buy/sell packet mappings.
 - **`relay.html`** loads the real extension relay/background scripts with mock Chrome APIs and fetch responses. It checks request routing, allowed senders, version ordering, and the distinction between retryable connection failures and strategy errors.
 - **`fixtures/recorded-trades.js`** contains reduced protocol examples, with names, credentials, and opponents' hands omitted.
 

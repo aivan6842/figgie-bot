@@ -5,20 +5,25 @@ A browser adapter connected to a **Python strategy running on your computer**, o
 Your strategy has one entry point:
 
 ```python
-def decide(state: dict) -> list[dict]:
+from figgie_bot.models import Action, MarketState
+
+def decide(state: MarketState) -> list[Action]:
     # Run simulations and return trading actions.
     return []
 ```
 
-The included [`figgie_bot/strategy.py`](figgie_bot/strategy.py) returns no actions. No trading strategy or simulation model has been implemented for you.
+The included [`strategies/observe.py`](strategies/observe.py) returns `[]` (no action). Your threshold strategy is in `strategies/simple.py`; no simulation model is implemented.
 
 ## Project layout
 
 ```text
 figgie_bot/                 Python application
-  strategy.py                Your simulation and decide(state) function
+  models.py                  Typed immutable state/actions and JSON conversion
   server.py                  Local HTTP server and worker cancellation
   worker.py                  Strategy process and JSON transport
+strategies/                 Trading strategies
+  observe.py                 Default: return [], never trade
+  simple.py                  Buy offers <= 3; sell bids >= 10
 browser/                     Chrome extension loaded with Load unpacked
   manifest.json
   adapter.js                 Game events, market state, and order execution
@@ -54,7 +59,7 @@ Incoming market states are printed as full, formatted JSON in this terminal **be
 To use a different strategy file:
 
 ```bash
-uv run python -m figgie_bot --strategy path/to/your/strategy.py
+uv run python -m figgie_bot --strategy strategies/simple.py
 ```
 
 uv manages dependencies in `pyproject.toml` and `uv.lock`, with the local environment in `.venv/` (ignored by Git). `.python-version` selects Python 3.14, matching the interpreter available for this setup; the project supports Python 3.10 or newer. `uv sync` creates or updates the environment, and `uv run` uses it without manual activation.
@@ -71,40 +76,52 @@ If you prefer an activated shell, run `source .venv/bin/activate`, then `python 
 4. The bottom-right **Figgie bot · adapter** panel shows connection status and received/sent event counters. Manual trading is logged even with the strategy disconnected.
 5. The extension automatically connects to the running Python server when your player enters an active round. No console command is needed. Its decision count should increase, and the terminal should print received states.
 
-The adapter always starts in **dry run**, submitting no orders. The default strategy returns an empty action list. If the server isn't running yet or loses its connection, the adapter retries every five seconds while a game is active. Successful reconnection remains in dry run. You can also click **Connect server** in the panel to retry immediately.
+The adapter always starts with the widget's **Dry run** checkbox checked, submitting no strategy orders. Uncheck it during an active round to switch to **LIVE** execution; check it again to resume logging-only evaluation. The mode label shows which behavior is active. The default strategy returns `[]` (no action). If the server isn't running yet or loses its connection, the adapter retries every five seconds while a game is active. Successful reconnection remains in dry run. You can also click **Connect server** in the panel to retry immediately.
 
 Strategy errors and invalid actions stop evaluation until you fix the issue and click **Connect server**. They are not automatically retried. `figgieBot.disconnectNative()` explicitly pauses both automatic requests and retries until you reconnect or reload the page.
 
-`connectNative()` remains an optional console API for connecting to the local Python server. `nativeEnabled` means requests are enabled, not that a request has succeeded; a completed decision and an empty `warning` confirm a successful request. The current extension version is `0.4.1`.
+`connectNative()` remains an optional console API for connecting to the local Python server. `nativeEnabled` means requests are enabled, not that a request has succeeded; a completed decision and an empty `warning` confirm a successful request. The current extension version is `0.6.0`.
 
 The extension uses an isolated relay and service worker to reach localhost. Its localhost host permission is required. A standalone adapter snippet can observe events, but local strategy requests require the extension relay. See [Chrome's network-request documentation](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests).
 
 ## Write your Python strategy
 
-Edit [`figgie_bot/strategy.py`](figgie_bot/strategy.py). Your `decide(state)` function receives:
+Edit [`strategies/simple.py`](strategies/simple.py), then run it with `uv run python -m figgie_bot --strategy strategies/simple.py`. `decide` receives a real immutable `MarketState` instance, not a dictionary. Types are defined in [`figgie_bot/models.py`](figgie_bot/models.py):
 
-- `state['self']`: your seat ID, cash, and hand counts for all four suits.
-- `state['quotes']`: each suit's bid, offer, and last traded price.
-- `state['recentTrades']`: up to 30 public trades, newest first.
-- `state['timeRemainingSeconds']`: remaining round time, or `None` when unavailable.
+- `state.self`: `PlayerState` with `seat_id`, `cash`, and a `SuitMap[int]` hand.
+- `state.quotes`: `SuitMap[Market]`, each containing `bid: Quote | None`, `offer: Quote | None`, and `last_price: int | None`.
+- `state.recent_trades`: a tuple of up to 30 `Trade` objects, newest first.
+- `state.time_remaining_seconds`: `float | None`.
 
-Unavailable quotes/prices are `None`. Match lifecycle, socket messages, and quote IDs stay in the adapter. Return a list of actions:
+For example, use `state.self.hand.hearts` or `state.self.hand[Suit.HEARTS]`, and check `state.quotes.hearts.offer is not None` before accessing its price. Frozen dataclasses, immutable suit maps, and tuples prevent accidental state mutation. Python field names use snake_case; the worker converts the browser's camelCase JSON at the boundary.
+
+Return a list of typed actions; use `[]` to do nothing:
 
 ```python
-# Post a bid:
-{"kind": "quote", "suit": "hearts", "side": "bid", "price": 8}
+from figgie_bot.models import (
+    Action, MarketState, QuoteAction, CancelAction, TakeAction, Side, Suit,
+)
 
-# Cancel your offer:
-{"kind": "cancel", "suit": "hearts", "side": "offer"}
+def decide(state: MarketState) -> list[Action]:
+    # Implement your simulation here.
+    return []
 
-# Buy an existing offer at the price in the input state:
-{"kind": "take", "suit": "hearts", "side": "offer", "price": 8}
-
-# Sell into an existing bid:
-{"kind": "take", "suit": "hearts", "side": "bid", "price": 8}
+# Action shapes (examples, not strategy recommendations):
+QuoteAction(Suit.HEARTS, Side.BID, price=8)     # Post a bid
+CancelAction(Suit.HEARTS, Side.OFFER)          # Cancel your offer
+TakeAction(Suit.HEARTS, Side.OFFER, price=8)   # Buy the existing offer
+TakeAction(Suit.HEARTS, Side.BID, price=8)     # Sell into the existing bid
 ```
 
-These are action shapes, not a recommended strategy. Return `[]` to do nothing. Start with at most one action per decision; the adapter has a 100ms submission rate limit. Prices must be integer chips from 1 to 99. `decide` must be a regular synchronous function, not an `async def` coroutine.
+`Action` is the union `QuoteAction | CancelAction | TakeAction`. Prices are required for quotes and acceptances, and absent from cancellations. Enum values prevent string typos in typed strategy code. The worker also validates input values and the entire returned list at runtime: invalid prices, enum values, dictionary actions, `None`, and non-list returns are rejected. No coercion from strings to prices is performed. Your editor/type checker can check the annotated API; Python itself enforces the value constraints at these boundaries.
+
+Return `[]` to do nothing, `[action]` for one order, or several actions in priority order. Lists are limited to 64 actions; execution is paced at one submission per 100ms. Prices must be integer chips from 1 to 99. `decide` must be a regular synchronous function, not an `async def` coroutine. Match lifecycle, socket messages, and quote IDs remain outside the strategy.
+
+Strategies must use typed state attribute access and return `list[Action]`, not dictionaries, a bare action, or `None`. The worker serializes the list to the browser's `actions` array.
+
+Lists express ordered intentions, not an atomic transaction. After each 100ms wait the adapter rechecks the decision's version, market revision, round, arming state, and age. A newer market update, disarm, or expiry drops the unsent remainder. Each acceptance also checks the original quote ID. Within a batch, already submitted acceptances reserve cash/cards and a quote cannot be accepted twice; no credit is assumed from pending fills. `batchDiscarded` and `actionSkipped` records explain omissions.
+
+For this update, restart the server **and reload the extension/game tab** to use version `0.6.0` with paced multi-action execution. Save any recording before refreshing.
 
 Ordinary `print()` calls from your strategy and import-time code are redirected to the server terminal, preserving the worker's JSON transport. Exceptions print a traceback there and disarm browser execution. `computeMs` measures `decide`, excluding interpreter startup/imports; `roundTripMs` also includes startup, imports, transport, and bridge overhead.
 
@@ -147,17 +164,22 @@ figgieBot.stop()               // Remove adapter listeners/panel; leave game soc
 
 Disconnecting the browser adapter does not stop a calculation already running on the server; it will finish, be superseded, time out, or stop when you stop the server. Returned actions cannot execute after disconnect.
 
-When ready to allow orders in your private game:
+Use the widget's **Dry run** checkbox to control order execution:
 
-```js
-figgieBot.arm()
-```
+- **Checked:** compute and log strategy actions, without submitting them to Figgie.
+- **Unchecked:** live mode; submit valid strategy actions to Figgie.
+
+Unchecking requests a fresh decision so a result computed in dry run is never executed later as live. Checking immediately disarms execution and invalidates in-flight results and unsent batch actions; calculations and logs continue. Already submitted quotes remain on the market until filled or cancelled.
+
+Live mode is available only with the local connection enabled and an active player round. The checkbox automatically returns to checked when execution is disarmed by a round change, pause, disconnect, reconnect, or strategy/transport error. Live mode is not persisted across page reloads. No console command is needed.
+
+The equivalent optional console APIs remain `figgieBot.arm()` and `figgieBot.disarm()`; `figgieBot.status().dryRun` reports the current mode.
 
 Connection failures, pauses, round changes, and disconnects disarm execution. Connection failures retry automatically in dry run. For strategy errors, fix the code, restart the server, then click **Connect server**. This also reconnects in dry run. Arming requires an active player round; a decision started before arming cannot later execute as an armed decision.
 
 ## After editing your Python strategy
 
-No compilation is needed. If you have armed order execution, call `figgieBot.disarm()` before editing.
+No compilation is needed. If execution is live, check **Dry run** in the widget before editing.
 
 1. Stop the server terminal with **Ctrl+C**.
 2. Edit your strategy and restart:
@@ -166,7 +188,7 @@ No compilation is needed. If you have armed order execution, call `figgieBot.dis
    uv run python -m figgie_bot
    ```
 
-   Include `--strategy path/to/your/strategy.py` if using a different file.
+   For your first strategy, use `uv run python -m figgie_bot --strategy strategies/simple.py`. Restart with the same command after each edit. Without `--strategy`, the server loads `strategies/observe.py` and never trades.
 
 3. The extension automatically retries a lost server connection. If evaluation stopped on a strategy error, click **Connect server** after fixing it. Inspect dry-run decisions before explicitly arming again.
 
@@ -179,7 +201,7 @@ There is no automatic file watcher. Restarting ensures Python imports the update
 3. Refresh the game tab.
 4. Start or enter a game with the Python server running. The extension connects automatically.
 
-For optional console checks, `figgieBot.version` should be `"0.4.1"`, and `figgieBot.marketState()` (capital S) shows the current strategy input.
+For optional console checks, `figgieBot.version` should be `"0.6.0"`, and `figgieBot.marketState()` (capital S) shows the current strategy input.
 
 If those methods are missing, an older adapter is loaded or DevTools is in the wrong context. Remove older manually run adapter snippets. An unavailable player state returns `null`. Strategies run through the local server connection.
 

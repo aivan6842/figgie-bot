@@ -3,7 +3,7 @@
   "use strict";
   globalThis.figgieBot?.stop?.();
 
-  const VERSION = "0.4.1";
+  const VERSION = "0.6.0";
   const SUITS = ["spades", "clubs", "diamonds", "hearts"];
   const OUTGOING = new Set(["setTradeValue", "completeTrade", "cancelTrade", "clearTradeValues", "setLastSoldFor"]);
   const INCOMING = /^on(Event|Match|NewRound|Round|Reconnect|PlayerMatch|Bot|Decrement|Increment|Host|WaitingRoom|Spectator)/;
@@ -18,6 +18,7 @@
   const SECRET = /session|ticket|token|password|email|playfab|achievement|avatar|frameurl/i;
   const config = { socketModuleId: 1303, storeModuleId: 1261, maxRecords: 5000, console: false, maxDecisionAgeMs: 1000, reconnectDelayMs: 5000 };
   let running = true, socket = null, store = null, nativeEnabled = true, armed = false;
+  let modeError = "";
   let warning = "Waiting for the game's socket…", bound = [], records = [], sequence = 0;
   let received = 0, sent = 0, dropped = 0, lastEvent = null, matchId = null, ready = false;
   let lastActionAt = -Infinity, round = null, faulted = false, decisionQueued = false;
@@ -144,7 +145,7 @@
         const result = await requestNative(state, version);
         if (!running || !nativeEnabled || context.epoch !== epoch || version !== latestRequest || result.cancelled) return [];
         const actions = result.actions;
-        if (!Array.isArray(actions)) throw new Error("Python strategy must return an array of actions.");
+        if (!Array.isArray(actions) || actions.length > 64) throw new Error("Python strategy must return an array of at most 64 actions.");
         actions.forEach(validateAction);
         updateReadiness();
         lastRoundTripMs = performance.now() - started;
@@ -157,11 +158,42 @@
           record("local", "decisionDiscarded", { reason: "State changed or decision exceeded maximum age" });
           return [];
         }
-        for (const action of actions) {
+        // Pace execution, then revalidate the original decision before each order.
+        // Reserve only resources consumed by submitted takes; do not assume fills.
+        const budget = { cash: state.self.cash, hand: { ...state.self.hand } };
+        const takenQuotes = new Set();
+        for (const [index, action] of actions.entries()) {
           record("local", "proposedAction", action);
-          if (armed && context.armed && context.epoch === epoch) {
-            if (store.matchId !== context.match || store.currentRound !== context.round) throw new Error("Game changed during decision.");
-            execute({ ...action, matchId: context.match }, executionQuotes);
+          if (!context.armed) continue;
+          const delay = Math.max(0, Math.ceil(100 - (performance.now() - lastActionAt)));
+          if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+          updateReadiness();
+          if (!armed || !ready || !nativeEnabled || context.epoch !== epoch ||
+              version !== latestRequest || context.revision !== revision ||
+              context.match !== matchId || context.round !== round ||
+              performance.now() - started > config.maxDecisionAgeMs) {
+            record("local", "batchDiscarded", { remaining: actions.length - index, reason: "Decision superseded, disarmed, or expired" });
+            break;
+          }
+          const live = snapshot().self;
+          if (action.kind === "take") {
+            const quoteId = executionQuotes?.[action.suit]?.[action.side]?.tradeId;
+            if (takenQuotes.has(quoteId)) {
+              record("local", "actionSkipped", { action, reason: "Quote already submitted in this batch" });
+              continue;
+            }
+            const buying = action.side === "offer";
+            if (buying ? Math.min(budget.cash, live.chipCount) < action.price :
+                Math.min(budget.hand[action.suit], live.currentHand?.[action.suit] ?? 0) < 1) {
+              record("local", "actionSkipped", { action, reason: "Insufficient uncommitted cash/cards in batch" });
+              continue;
+            }
+          }
+          execute({ ...action, matchId: context.match }, executionQuotes);
+          if (action.kind === "take") {
+            takenQuotes.add(executionQuotes[action.suit][action.side].tradeId);
+            if (action.side === "offer") budget.cash -= action.price;
+            else budget.hand[action.suit]--;
           }
         }
         return actions;
@@ -328,14 +360,22 @@
     strong{font-size:15px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;max-height:150px;overflow:auto}
     button{background:#334155;color:white;border:0;border-radius:4px;padding:6px 9px;margin:3px;cursor:pointer}
     #status{color:#7dd3fc}small{color:#aab7c8}
-  </style><section><strong>Figgie bot · adapter</strong><div id="status"></div><pre id="stats"></pre>
+    .mode-control{display:flex;align-items:center;gap:8px;margin:10px 0;cursor:pointer}
+    .mode-control input{width:18px;height:18px;accent-color:#38bdf8;cursor:pointer}
+    #execution-mode{display:block;font-size:12px;margin-bottom:8px}
+  </style><section><strong>Figgie bot · adapter</strong><div id="status"></div>
+    <label class="mode-control"><input id="dry-run" type="checkbox" checked aria-describedby="execution-mode">Dry run</label>
+    <span id="execution-mode" role="status" aria-live="polite"></span><pre id="stats"></pre>
     <button id="reconnect">Connect server</button><button id="download">Download recording</button><button id="clear">Clear log</button><button id="stop">Stop</button>
     <details><summary>Recent events</summary><pre id="recent"></pre></details><small>No trading engine loaded.</small></section>`;
   document.documentElement.append(host);
   const el = id => shadow.getElementById(id);
   function render() {
     const connected = !!socket?.connected;
-    el("status").textContent = (warning ? warning + (nextRetryAt > 0 ? " · retrying automatically" : "") : "") || `${connected ? "● Connected" : "○ Disconnected"} · ${armed ? "EXECUTION ARMED" : "Observation / dry run"}`;
+    el("dry-run").checked = !armed;
+    el("dry-run").disabled = !armed && (!nativeEnabled || !ready);
+    el("execution-mode").textContent = armed ? "LIVE — strategy actions are sent to Figgie" : "DRY RUN — strategy actions are logged only";
+    el("status").textContent = modeError || (warning ? warning + (nextRetryAt > 0 ? " · retrying automatically" : "") : "") || `${connected ? "● Connected" : "○ Disconnected"} · ${armed ? "EXECUTION ARMED" : "Observation / dry run"}`;
     el("stats").textContent = `Received: ${received}   Sent: ${sent}\nStored: ${records.length}   Dropped: ${dropped}\nLocal: ${nativeEnabled ? (inFlight ? "computing" : "enabled") : "disconnected"}\nDecisions: ${decisions}  Compute: ${lastDecisionMs == null ? "—" : lastDecisionMs.toFixed(2) + "ms"}\nRound trip: ${lastRoundTripMs == null ? "—" : lastRoundTripMs.toFixed(2) + "ms"}\nMatch: ${matchId || "none"}\nTransport: ${socket?.io?.engine?.transport?.name || "unknown"}\nLast: ${lastEvent?.event || "waiting"}`;
     el("recent").textContent = records.slice(-8).map(r => `${r.seq} ${r.direction} ${r.event}`).join("\n");
     shadow.querySelector("small").textContent = nativeEnabled ? `Python strategy · ${ready ? "synchronized" : faulted ? "error; inspect console" : "waiting for active round"}` : "Local server not connected.";
@@ -355,7 +395,7 @@
   }
   const api = {
     version: VERSION, config, snapshot, marketState,
-    status: () => ({ running, connected: !!socket?.connected, armed, ready, decisions, lastDecisionMs, lastRoundTripMs, nativeEnabled, busy: !!inFlight, retrying: nextRetryAt > 0, received, sent, dropped, warning }),
+    status: () => ({ running, connected: !!socket?.connected, armed, dryRun: !armed, ready, decisions, lastDecisionMs, lastRoundTripMs, nativeEnabled, busy: !!inFlight, retrying: nextRetryAt > 0, received, sent, dropped, warning }),
     records: () => records.map(entry => clean(entry)), download,
     clear() { records = []; dropped = 0; },
     subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); },
@@ -382,7 +422,28 @@
     }
   };
   globalThis.figgieBot = api;
-  el("reconnect").onclick = () => { void api.connectNative(); };
+  el("dry-run").onchange = () => {
+    modeError = "";
+    if (el("dry-run").checked) {
+      api.disarm();
+      record("local", "executionModeChanged", { dryRun: true });
+      render();
+      return;
+    }
+    try {
+      api.arm();
+      record("local", "executionModeChanged", { dryRun: false });
+      render();
+      // A result computed before live mode was selected must never execute.
+      void api.decideNow();
+    } catch (error) {
+      api.disarm();
+      modeError = String(error?.message || error);
+      record("local", "executionModeRejected", { message: modeError });
+      render();
+    }
+  };
+  el("reconnect").onclick = () => { modeError = ""; void api.connectNative(); render(); };
   el("download").onclick = download;
   el("clear").onclick = api.clear;
   el("stop").onclick = api.stop;
