@@ -140,3 +140,11 @@ The test harness includes four manual executions extracted from `figgie-17930571
 `tests/browser/fixtures/recorded-trades.js` retains only the relevant protocol fields and the recording owner's hand/cash. Tests drive the current adapter with engine actions containing no quote IDs and compare its emitted packet to each recorded request. The current tests seed your observed pre-trade hand/cash, supply each recorded quote, and compare emitted acceptance payloads. They do not independently decrypt or replay the game's encrypted player-state payloads.
 
 These cases validate taking offers to buy and taking bids to sell. The recording contains no outgoing `setTradeValue` or `cancelTrade` requests, so it does not validate posting or cancelling quotes against real captured requests. The asynchronous adapter tests reproduce these recorded requests from local Python response actions. They simulate the extension/server transport rather than running an automated live-game session.
+
+Bayesian input additions (schema version 1, backward-compatible defaults):
+`playerSeats` is the complete seat roster; `tradeCount` is the full round trade
+history length before the newest-first `recentTrades` list is truncated to 30.
+Older senders may omit both, but the Bayesian strategy requires them and a fresh
+initial deal. The count is an ordinal history cursor, not a timestamp; unchanged
+snapshots do not produce new events. Store-history pruning or missed windows
+cause the Bayesian strategy to stop decisions until the next round.

@@ -172,3 +172,22 @@ future trades are not included. Future rollouts require an additional behavior m
 Suggested order: configuration posterior -> payout engine -> sampled worlds ->
 reliable event replay -> explicit likelihood -> Bayesian updates -> dry-run EV
 decisions -> calibration and robustness -> optional future-trading simulation.
+
+## Implementation status
+
+Implemented in `strategies/bayesian_strat.py`: configuration posterior, sampled
+initial/current hands, reproducible checkpointable RNG, settlement and marginal
+EV, completed-trade price likelihood with noise, ownership updates, history-count
+reconciliation, posterior diagnostics, fresh-proposal rejuvenation, and one-action
+execution thresholds. Adapter/model additions supply roster and total trade count.
+
+The first behavior model uses a normalized conditional trade-price distribution,
+not a quote-acceptance model. It excludes passive quote prices and does not yet
+model opponents learning or valuing the bonus. Mid-round initialization and
+unrecoverable history gaps stop decisions until a fresh round rather than inventing
+missing history. See strategies/README.md for assumptions and configuration.
+
+Validation includes automated conservation, posterior, payout/tie, duplicate-event,
+checkpoint, extreme-quote, four/five-player and missing-history checks. Recorded-round
+calibration, held-out performance evaluation, and future-trading rollouts remain
+research/evaluation tasks requiring suitable round data; they are not completed.

@@ -42,6 +42,8 @@ class Trade(Model):
 
 
 class MarketState(Model):
+    player_seats: tuple[SeatId, ...] = Field(default=(), strict=False)
+    trade_count: Annotated[int, Field(ge=0)] | None = None
     schema_version: Annotated[int, Field(ge=1, le=1)]
     self: PlayerState
     quotes: MarketMap
