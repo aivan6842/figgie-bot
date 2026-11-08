@@ -1,9 +1,11 @@
 """Contract checks for the strongly typed strategy boundary."""
 from pydantic import ValidationError
 import unittest
-from figgie_bot.models import (
-    Action, CancelAction, MarketState, QuoteAction, Side, Suit, TakeAction, action_to_wire, actions_to_wire,
-)
+import pickle
+from figgie_bot.models.actions import Action, CancelAction, QuoteAction, TakeAction
+from figgie_bot.models.common import Side, Suit
+from figgie_bot.models.market import MarketState
+from figgie_bot.models.wire import action_to_wire, actions_to_wire
 
 
 def wire_state():
@@ -42,7 +44,7 @@ class ModelTests(unittest.TestCase):
         self.assertIsInstance(state.recent_trades, tuple)
 
     def test_direct_construction_uses_the_same_constraints(self):
-        from figgie_bot.models import PlayerState, Quote
+        from figgie_bot.models.market import PlayerState, Quote
 
         with self.assertRaises(ValidationError):
             Quote(seat_id=5, price=10)
@@ -69,6 +71,13 @@ class ModelTests(unittest.TestCase):
             actions_to_wire([action, invalid])
         with self.assertRaises(TypeError):
             actions_to_wire([{'kind': 'cancel', 'suit': 'hearts', 'side': 'bid'}])
+
+    def test_complete_market_state_can_be_checkpointed(self):
+        state = MarketState.from_wire(wire_state())
+        restored = pickle.loads(pickle.dumps(state))
+        self.assertEqual(restored, state)
+        self.assertEqual(restored.self.hand[Suit.HEARTS], 2)
+        self.assertIsNone(restored.quotes.hearts.offer)
 
     def test_null_fields(self):
         raw = wire_state()

@@ -1,8 +1,14 @@
 """Sell bids >= 10 and buy offers <= 3. Run with --strategy strategies/simple.py."""
-from figgie_bot.models import Action, MarketState, TakeAction, Side, QuoteAction
+from figgie_bot.models.actions import Action, TakeAction, QuoteAction
+from figgie_bot.models.common import Side
+from figgie_bot.models.market import MarketState
+from figgie_bot.models.strategy import BaseStrategy
 
 
-class Strategy:
+class Strategy(BaseStrategy):
+    def initialize(self, initial_state: MarketState) -> None:
+        pass
+
     def decide(self, state: MarketState) -> list[Action]:
         """Collect matching trades, using existing cash/cards rather than pending fills."""
         for suit, market in state.quotes.items():

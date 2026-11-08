@@ -1,6 +1,11 @@
 """Exercise the user's threshold strategy against typed market states."""
+import pathlib
+import tempfile
 import unittest
-from figgie_bot.models import MarketState, Side, Suit, TakeAction, QuoteAction
+from figgie_bot.models.actions import TakeAction, QuoteAction
+from figgie_bot.models.common import Side, Suit
+from figgie_bot.models.market import MarketState
+from figgie_bot.models.strategy import BaseStrategy
 from strategies.simple import Strategy as SimpleStrategy
 from strategies.observe import Strategy as ObserveStrategy
 
@@ -18,6 +23,41 @@ def state(cash=350):
 
 
 class StrategyTests(unittest.TestCase):
+    def test_base_strategy_requires_both_lifecycle_methods(self):
+        class OnlyInitialize(BaseStrategy):
+            def initialize(self, initial_state): pass
+
+        class OnlyDecide(BaseStrategy):
+            def decide(self, state): return []
+
+        for strategy_class in (BaseStrategy, OnlyInitialize, OnlyDecide):
+            with self.subTest(strategy=strategy_class), self.assertRaises(TypeError):
+                strategy_class()
+        self.assertIsInstance(SimpleStrategy(), BaseStrategy)
+        self.assertIsInstance(ObserveStrategy(), BaseStrategy)
+
+    def test_worker_rejects_unrelated_and_incomplete_strategies(self):
+        from figgie_bot.worker import load_strategy
+
+        sources = [
+            ('class Strategy:\n'
+             '    def initialize(self, state): pass\n'
+             '    def decide(self, state): return []\n', 'inheriting from BaseStrategy'),
+            ('from figgie_bot.models.strategy import BaseStrategy\n'
+             'class Strategy(BaseStrategy):\n'
+             '    def decide(self, state): return []\n', 'initialize'),
+            ('from figgie_bot.models.strategy import BaseStrategy\n'
+             'class Strategy(BaseStrategy):\n'
+             '    def initialize(self, state): pass\n', 'decide'),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'strategy.py'
+            for source, error in sources:
+                with self.subTest(source=source):
+                    path.write_text(source)
+                    with self.assertRaisesRegex(TypeError, error):
+                        load_strategy(path)
+
     def test_empty_books_only_offer_owned_cards(self):
         typed=MarketState.from_wire(state())
         actions=decide(typed)

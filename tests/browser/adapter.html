@@ -190,6 +190,19 @@ window.addEventListener('message', e=>{
   const started=await request();nativeMock.reply(started,{actions:[],computeMs:1});await tick();await tick();
   check(figgieBot.status().decisions===1 && !figgieBot.status().armed,'starting a game connects automatically without console');
   check(document.querySelector('#figgie-bot-panel').shadowRoot.getElementById('dry-run').checked,'reloading resets the widget to dry run');
+  // Initialization is a non-decision response; polling seeds a fresh snapshot
+  // even if no new market event arrives while the prior is computed.
+  p=figgieBot.decideNow();const initializing=await request();
+  nativeMock.reply(initializing,{initializing:true,actions:[],computeMs:0});await p;
+  check(figgieBot.status().decisions===1 && !figgieBot.status().busy,'initialization response does not count as a decision');
+  check(figgieBot.status().warning.includes('Initializing'),'initialization status is visible');
+  store.timeLeftInMatch=97;
+  await new Promise(r=>setTimeout(r,1100));
+  const initialized=await request();
+  check(initialized.state.timeRemainingSeconds===97 && initialized.version>initializing.version,'initialization polling requests a fresh snapshot without a market event');
+  nativeMock.reply(initialized,{actions:[],computeMs:1});await tick();await tick();
+  check(figgieBot.status().warning==='' && figgieBot.status().decisions===2,'initialization completion resumes decisions');
+  store.timeLeftInMatch=99;
   figgieBot.stop();
   document.getElementById('result').textContent=results.join('\n')+'\nALL PASSED';
  }catch(error){document.getElementById('result').textContent=results.join('\n')+'\nFAIL '+error.message+'\n'+error.stack;}

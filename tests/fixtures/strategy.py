@@ -1,14 +1,20 @@
 """Test-only strategy. Exercises the real Python worker transport."""
 import time
 from figgie_bot import __doc__ as package_description
-from figgie_bot.models import Action, MarketState, QuoteAction, CancelAction, TakeAction, Side, Suit
+from figgie_bot.models.actions import Action, QuoteAction, CancelAction, TakeAction
+from figgie_bot.models.common import Side, Suit
+from figgie_bot.models.market import MarketState
+from figgie_bot.models.strategy import BaseStrategy
 
 assert package_description
 
 print('fixture import diagnostics')
 
 
-class Strategy:
+class Strategy(BaseStrategy):
+    def initialize(self, initial_state: MarketState) -> None:
+        pass
+
     def decide(self, state: MarketState) -> list[Action]:
         print('fixture decision diagnostics')
         if state.self.cash == 999:

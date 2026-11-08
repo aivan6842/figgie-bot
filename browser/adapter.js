@@ -140,11 +140,18 @@
     const context = { match: matchId, round, epoch, revision, armed };
     const executionQuotes = snapshot().quotes;
     const started = performance.now();
-    // A new request asks the bridge to kill its current worker and compute this state.
+    // A new request kills obsolete work and restores the last committed strategy state.
     const operation = (async () => {
       try {
         const result = await requestNative(state, version);
         if (!running || !nativeEnabled || context.epoch !== epoch || version !== latestRequest || result.cancelled) return [];
+        if (result.initializing) {
+          needsInitialDecision = true;
+          warning = "Initializing strategy…";
+          record("local", "strategyInitializing", {});
+          return [];
+        }
+        if (warning === "Initializing strategy…") warning = "";
         const actions = result.actions;
         if (!Array.isArray(actions) || actions.length > 64) throw new Error("Python strategy must return an array of at most 64 actions.");
         actions.forEach(validateAction);

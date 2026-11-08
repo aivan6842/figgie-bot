@@ -2,14 +2,20 @@
 
 A browser adapter connected to a **Python strategy running on your computer**, outside Chrome. No build step or cloud server is required. Python dependencies are managed with uv.
 
-Your strategy has one entry point:
+Your strategy implements initialization and decision methods:
 
 ```python
-from figgie_bot.models import Action, MarketState
+from figgie_bot.models.actions import Action
+from figgie_bot.models.market import MarketState
+from figgie_bot.models.strategy import BaseStrategy
 
-def decide(state: MarketState) -> list[Action]:
-    # Run simulations and return trading actions.
-    return []
+class Strategy(BaseStrategy):
+    def initialize(self, initial_state: MarketState) -> None:
+        pass
+
+    def decide(self, state: MarketState) -> list[Action]:
+        # Run simulations and return trading actions.
+        return []
 ```
 
 The included [`strategies/observe.py`](strategies/observe.py) returns `[]` (no action). Your threshold strategy is in `strategies/simple.py`; no simulation model is implemented.
@@ -19,7 +25,7 @@ The included [`strategies/observe.py`](strategies/observe.py) returns `[]` (no a
 ```text
 figgie_bot/                 Python application
   models/                    Typed immutable state/actions and JSON conversion
-  server.py                  Local HTTP server and worker cancellation
+  server.py                  Local HTTP server and worker scheduling
   worker.py                  Strategy process and JSON transport
 strategies/                 Trading strategies
   observe.py                 Default: return [], never trade
@@ -86,7 +92,7 @@ The extension uses an isolated relay and service worker to reach localhost. Its 
 
 ## Write your Python strategy
 
-Edit [`strategies/simple.py`](strategies/simple.py), then run it with `uv run python -m figgie_bot --strategy strategies/simple.py`. Define a `Strategy` class with a no-argument constructor and a `decide(self, state)` method. `decide` receives a real immutable `MarketState` instance, not a dictionary. Types are defined in [`figgie_bot/models/__init__.py`](figgie_bot/models/__init__.py):
+Edit [`strategies/simple.py`](strategies/simple.py), then run it with `uv run python -m figgie_bot --strategy strategies/simple.py`. Define a `Strategy(BaseStrategy)` class with a no-argument constructor and implementations of both `initialize(self, initial_state)` and `decide(self, state)`. Use `pass` in `initialize` if no setup is needed. `decide` receives a real immutable `MarketState` instance, not a dictionary. Import types from their modules: [`models.actions`](figgie_bot/models/actions.py) for actions, [`models.market`](figgie_bot/models/market.py) for market state, [`models.common`](figgie_bot/models/common.py) for enums and suit maps, and [`models.strategy`](figgie_bot/models/strategy.py) for the base strategy:
 
 - `state.self`: `PlayerState` with `seat_id`, `cash`, and a `SuitMap[int]` hand.
 - `state.quotes`: `SuitMap[Market]`, each containing `bid: Quote | None`, `offer: Quote | None`, and `last_price: int | None`.
@@ -98,13 +104,18 @@ For example, use `state.self.hand.hearts` or `state.self.hand[Suit.HEARTS]`, and
 Return a list of typed actions; use `[]` to do nothing:
 
 ```python
-from figgie_bot.models import (
-    Action, MarketState, QuoteAction, CancelAction, TakeAction, Side, Suit,
-)
+from figgie_bot.models.actions import Action, QuoteAction, CancelAction, TakeAction
+from figgie_bot.models.common import Side, Suit
+from figgie_bot.models.market import MarketState
+from figgie_bot.models.strategy import BaseStrategy
 
-class Strategy:
+class Strategy(BaseStrategy):
     def __init__(self):
         self.decisions = 0
+
+    def initialize(self, initial_state: MarketState) -> None:
+        # Compute priors from the first observed state of this game.
+        self.initial_hand = initial_state.self.hand
 
     def decide(self, state: MarketState) -> list[Action]:
         self.decisions += 1
@@ -130,29 +141,39 @@ Lists express ordered intentions, not an atomic transaction. After each 100ms wa
 
 For this update, restart the server **and reload the extension/game tab** to use version `0.6.0` with paced multi-action execution. Save any recording before refreshing.
 
-Ordinary `print()` calls from your strategy and import-time code are redirected to the server terminal, preserving the worker's JSON transport. Exceptions print a traceback there and disarm browser execution. `computeMs` measures construction (when needed) and `decide`, excluding interpreter startup/imports; `roundTripMs` also includes startup, imports, transport, and bridge overhead.
+Ordinary `print()` calls from your strategy and import-time code are redirected to the server terminal, preserving the worker's JSON transport. Exceptions print a traceback there and disarm browser execution. `computeMs` measures instance restoration, `decide`, action validation, and checkpoint serialization, excluding interpreter startup/imports; `roundTripMs` also includes startup, imports, transport, and bridge overhead.
 
-The worker imports your strategy once and creates a `Strategy()` on the first state of each game. It reuses that object for consecutive decisions in the same match and round, preserving instance attributes. A change of match, round, or browser client creates a fresh instance, so multiple games in one session do not share instance state. Pausing or reconnecting within the same game does not itself reset the instance. Reload the extension and game tab after this update so the browser sends match and round identifiers.
+The worker imports your strategy once per process. On the first state of a new match, round, or browser client, it constructs `Strategy()` and calls the required synchronous `initialize(initial_state)` hook. The hook returns `None`; store computed priors and caches on `self`. Initialization receives the first observed state, which may be mid-game if you connect late. New market updates cannot cancel or restart initialization. Only after the initialized instance is checkpointed do decisions begin, using the latest available snapshot. Cancelling or failing a decision preserves that initialized baseline, so initialization does not repeat.
+
+While initialization runs, the server returns `initializing: true`; the widget shows “Initializing strategy…” and polls once per second until ready. Market updates also send fresh requests without restarting initialization. A new game replaces obsolete initialization, and server shutdown stops it. Initialization errors fault evaluation; reconnecting retries setup. The separate `--init-timeout` defaults to 60 seconds and includes imports, construction, the hook, and checkpoint serialization:
+
+```bash
+uv run python -m figgie_bot --init-timeout 120 --timeout 5
+```
+
+Initialization runs in a dedicated process that can be reused for the first decision once setup completes. Each decision runs with a private copy of the last committed strategy instance. The server commits the updated instance only after it receives and validates a complete result that has not been superseded. Completed decisions returning `[]` also commit state. Pausing or reconnecting within the same game does not itself reset committed state. Reload the extension and game tab after this update so the browser sends match and round identifiers.
 
 ## New states cancel old computations
 
-When a newer state arrives during a calculation, the server **kills the old strategy process and starts a new process for the latest state**. It does not wait for the old simulation to finish. Request versions reject older requests arriving late, and the browser ignores obsolete responses.
+When a newer state arrives during a calculation, the server kills the old worker and immediately starts a worker for the latest state, restored from the last committed checkpoint. All instance changes from cancelled, failed, invalid, or timed-out decisions are discarded. Request versions reject older requests arriving late. A new match, round, or browser client starts with a fresh instance; restarting the server clears checkpoints.
 
-This keeps the synchronous `Strategy.decide(state)` interface and forcibly interrupts CPU-bound Python. It also **resets the strategy instance, globals, caches, random generator state, and imported modules**, even within the same game. Instance state therefore persists only while the worker survives; it is not durable across cancellation, timeout, strategy errors, or server restarts. Python interpreter startup and imports repeat after cancellation; include that overhead when measuring end-to-end decision latency. The server remains running throughout. Do not launch independent simulation subprocesses from your strategy yet: cancellation manages the strategy worker, not an arbitrary descendant process tree.
+Checkpoints use Python pickle, so instance attributes must be picklable (ordinary lists, dictionaries, and model instances work; open sockets, locks, and local functions do not). Serialization failure rejects the entire decision and preserves the previous checkpoint. Keep game-specific mutable state on `self`: module globals, class attributes, external files, and other side effects are outside this transaction. Strategy prints remain visible even if a decision is later cancelled. The private worker response, including its encoded checkpoint, is limited to 16 MiB.
 
-Quote updates, trades, and quote removals/cancellations trigger strategy requests. Synchronous market-event bursts are combined into one latest-state request. Timer ticks and profile updates do not start or interrupt computations. Time remaining is still included, using the latest value, when a market update is sent. Initial connection, round start/resume, and reconnection can also seed a decision. During busy markets, long simulations may be repeatedly interrupted, so measure how many decisions actually finish. Responses older than 1,000ms are discarded by default:
+The commit boundary is server acceptance of the current, validated decision, including its checkpoint; it does not wait for browser execution or trade fills. Browser age, execution, and quote checks still apply independently. `computeMs` includes state restoration and checkpoint serialization. Worker startup/imports repeat after cancellation; include that overhead when measuring end-to-end latency. Do not launch independent simulation subprocesses from your strategy yet: cancellation manages the strategy worker, not an arbitrary descendant process tree.
+
+Quote updates, trades, and quote removals/cancellations trigger strategy requests. Synchronous market-event bursts are combined into one latest-state request. Timer ticks and profile updates do not start or interrupt computations. Time remaining is still included, using the latest value, when a market update is sent. Initial connection, round start/resume, and reconnection can also seed a decision. During busy markets, slow decisions may be repeatedly cancelled, so measure how many decisions remain useful. Responses older than 1,000ms are discarded by default:
 
 ```js
 figgieBot.config.maxDecisionAgeMs = 1000
 ```
 
-The server's hard timeout covers strategy startup/imports, input delivery, and computation; its default is 10 seconds:
+The decision timeout covers worker startup/imports (after cancellation), input delivery, restoration, and computation; its default is 10 seconds:
 
 ```bash
 uv run python -m figgie_bot --timeout 5
 ```
 
-Keep this below the extension's 12-second timeout (the page timeout is 15 seconds). A timeout terminates the worker and reports an error. One server manages one active computation globally; use one trading tab, since another tab's newer request also cancels existing work.
+Keep the decision timeout below the extension's 12-second timeout (the page timeout is 15 seconds). A timeout terminates the worker and reports an error. One server manages one active computation globally; use one trading tab, since another tab's newer request also supersedes existing work.
 
 ## Inspect and control the bot
 

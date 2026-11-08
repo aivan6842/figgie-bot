@@ -8,10 +8,14 @@ from pydantic import Field
 from .common import Model, Price, RemainingTime, SeatId, Suit, SuitMap
 
 
+class Hand(SuitMap[Annotated[int, Field(ge=0, le=40)]]):
+    """A named, picklable suit map of card counts."""
+
+
 class PlayerState(Model):
     seat_id: SeatId
     cash: Annotated[int, Field(ge=0, le=1_000_000_000)]
-    hand: SuitMap[Annotated[int, Field(ge=0, le=40)]]
+    hand: Hand
 
 
 class Quote(Model):
@@ -25,6 +29,10 @@ class Market(Model):
     last_price: Price | None
 
 
+class MarketMap(SuitMap[Market]):
+    """A named, picklable suit map of public markets."""
+
+
 class Trade(Model):
     suit: Annotated[Suit, Field(strict=False)]
     price: Price
@@ -36,7 +44,7 @@ class Trade(Model):
 class MarketState(Model):
     schema_version: Annotated[int, Field(ge=1, le=1)]
     self: PlayerState
-    quotes: SuitMap[Market]
+    quotes: MarketMap
     recent_trades: Annotated[tuple[Trade, ...], Field(max_length=30, strict=False)]
     time_remaining_seconds: RemainingTime | None
 
