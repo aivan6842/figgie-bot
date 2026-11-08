@@ -93,6 +93,7 @@
     } : null;
     return {
       schemaVersion: 1,
+      matchId, round,
       self: { seatId: s.self.seatId, cash: s.self.chipCount,
         hand: Object.fromEntries(SUITS.map(suit => [suit, s.self.currentHand?.[suit] ?? 0])) },
       quotes: Object.fromEntries(SUITS.map(suit => [suit, {

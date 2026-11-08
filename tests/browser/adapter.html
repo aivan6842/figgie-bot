@@ -36,11 +36,12 @@ window.addEventListener('message', e=>{
   check(figgieBot.version==='0.6.0','native adapter version');
   check(figgieBot.status().nativeEnabled && !figgieBot.status().armed,'automatically enabled in dry run by default');
   check(typeof figgieBot.setEngine==='undefined','no browser-engine entry point');
-  check(!JSON.stringify(figgieBot.marketState()).includes('tradeId') && !JSON.stringify(figgieBot.marketState()).includes('999'),'engine state excludes IDs and hidden hands');
+  check(!JSON.stringify(figgieBot.marketState()).includes('tradeId') && !JSON.stringify(figgieBot.marketState()).includes('999'),'engine state excludes quote IDs and hidden hands');
   let p;
   check(figgieBot.status().busy,'asynchronous native request does not block adapter');
   const first=await request();
   check(first.state.self.cash===350 && first.state.self.hand.hearts===2,'native request carries normalized state');
+  check(first.state.matchId==='test-match' && first.state.round===1,'native request identifies the match and round');
   nativeMock.reply(first,{actions:[{kind:'take',suit:'hearts',side:'offer',price:10}],computeMs:3});await tick();await tick();
   check(socket.emitted.length===0,'dry run never executes');
   check(figgieBot.status().decisions===1 && figgieBot.status().lastDecisionMs===3,'records native compute timing');

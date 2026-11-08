@@ -13,7 +13,7 @@ from typing import cast
 from figgie_bot.models import MarketState, Strategy, actions_to_wire
 
 
-def load_strategy(path: pathlib.Path) -> Strategy:
+def load_strategy(path: pathlib.Path) -> type[Strategy]:
     sys.path.insert(0, str(path.parent))
     strategy_dir = pathlib.Path(__file__).resolve().parents[1] / 'strategies'
     name = f'strategies.{path.stem}' if path.parent == strategy_dir and path.stem.isidentifier() else 'figgie_strategy'
@@ -23,16 +23,19 @@ def load_strategy(path: pathlib.Path) -> Strategy:
     # Strategy prints (including import-time prints) must not corrupt the pipe.
     with contextlib.redirect_stdout(sys.stderr):
         spec.loader.exec_module(module)
-    if not callable(getattr(module, 'decide', None)):
-        raise TypeError('Strategy must define decide(state)')
-    return cast(Strategy, module.decide)
+    strategy_class = getattr(module, 'Strategy', None)
+    if not isinstance(strategy_class, type) or not callable(getattr(strategy_class, 'decide', None)):
+        raise TypeError('Strategy file must define a Strategy class with decide(self, state)')
+    return cast(type[Strategy], strategy_class)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--strategy', type=pathlib.Path, required=True)
     args = parser.parse_args()
-    decide = load_strategy(args.strategy.resolve())
+    strategy_class = load_strategy(args.strategy.resolve())
+    strategy = None
+    game = None
     for line in sys.stdin:
         request_id = None
         try:
@@ -41,7 +44,11 @@ def main():
             state = MarketState.from_wire(request['state'])
             started = time.perf_counter()
             with contextlib.redirect_stdout(sys.stderr):
-                actions = decide(state)
+                request_game = request['game']
+                if strategy is None or request_game != game:
+                    strategy = strategy_class()
+                    game = request_game
+                actions = strategy.decide(state)
             compute_ms = (time.perf_counter() - started) * 1000
             wire_actions = actions_to_wire(actions)
             output = json.dumps({'id': request_id, 'actions': wire_actions, 'computeMs': compute_ms}, allow_nan=False)

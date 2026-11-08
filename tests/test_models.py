@@ -1,5 +1,5 @@
 """Contract checks for the strongly typed strategy boundary."""
-from dataclasses import FrozenInstanceError
+from pydantic import ValidationError
 import unittest
 from figgie_bot.models import (
     Action, CancelAction, MarketState, QuoteAction, Side, Suit, TakeAction, action_to_wire, actions_to_wire,
@@ -36,10 +36,39 @@ class ModelTests(unittest.TestCase):
         state = MarketState.from_wire(raw)
         raw['self']['hand']['hearts'] = 20
         self.assertEqual(state.self.hand.hearts, 2)
-        with self.assertRaises(FrozenInstanceError): state.self.cash = 0
-        with self.assertRaises(FrozenInstanceError): state.self.hand.hearts = 0
-        with self.assertRaises(FrozenInstanceError): state.recent_trades[0].price = 0
+        with self.assertRaises(ValidationError): state.self.cash = 0
+        with self.assertRaises(ValidationError): state.self.hand.hearts = 0
+        with self.assertRaises(ValidationError): state.recent_trades[0].price = 0
         self.assertIsInstance(state.recent_trades, tuple)
+
+    def test_direct_construction_uses_the_same_constraints(self):
+        from figgie_bot.models import PlayerState, Quote
+
+        with self.assertRaises(ValidationError):
+            Quote(seat_id=5, price=10)
+        with self.assertRaises(ValidationError):
+            PlayerState(seat_id=0, cash='350', hand=MarketState.from_wire(wire_state()).self.hand)
+        with self.assertRaises(ValidationError):
+            CancelAction(suit=Suit.HEARTS, side=Side.BID, kind='take')
+
+    def test_limits_and_strict_time_validation(self):
+        for field, value in [('recentTrades', wire_state()['recentTrades'] * 31),
+                             ('timeRemainingSeconds', True),
+                             ('timeRemainingSeconds', '100'),
+                             ('timeRemainingSeconds', float('inf'))]:
+            with self.subTest(field=field, value=value):
+                raw = wire_state()
+                raw[field] = value
+                with self.assertRaises(ValidationError):
+                    MarketState.from_wire(raw)
+
+    def test_serialization_revalidates_constructed_or_copied_actions(self):
+        action = QuoteAction(suit=Suit.HEARTS, side=Side.BID, price=8)
+        invalid = action.model_copy(update={'price': 100})
+        with self.assertRaises(ValidationError):
+            actions_to_wire([action, invalid])
+        with self.assertRaises(TypeError):
+            actions_to_wire([{'kind': 'cancel', 'suit': 'hearts', 'side': 'bid'}])
 
     def test_null_fields(self):
         raw = wire_state()
@@ -68,10 +97,10 @@ class ModelTests(unittest.TestCase):
 
     def test_typed_actions_serialize_to_existing_browser_contract(self):
         actions: list[Action] = [
-            QuoteAction(Suit.CLUBS, Side.BID, 4),
-            CancelAction(Suit.DIAMONDS, Side.OFFER),
-            TakeAction(Suit.HEARTS, Side.OFFER, 10),
-            TakeAction(Suit.SPADES, Side.BID, 8),
+            QuoteAction(suit=Suit.CLUBS, side=Side.BID, price=4),
+            CancelAction(suit=Suit.DIAMONDS, side=Side.OFFER),
+            TakeAction(suit=Suit.HEARTS, side=Side.OFFER, price=10),
+            TakeAction(suit=Suit.SPADES, side=Side.BID, price=8),
         ]
         expected = [
             {'kind': 'quote', 'suit': 'clubs', 'side': 'bid', 'price': 4},
@@ -85,13 +114,13 @@ class ModelTests(unittest.TestCase):
     def test_invalid_actions_rejected(self):
         for price in (0, 100, True, 8.5, None):
             with self.subTest(price=price), self.assertRaises(ValueError):
-                QuoteAction(Suit.HEARTS, Side.BID, price)
-        with self.assertRaises(TypeError): TakeAction('hearts', Side.OFFER, 8)
+                QuoteAction(suit=Suit.HEARTS, side=Side.BID, price=price)
+        with self.assertRaises(ValidationError): TakeAction(suit='hearts', side=Side.OFFER, price=8)
         with self.assertRaises(TypeError): action_to_wire([{'kind': 'cancel', 'suit': 'hearts', 'side': 'bid'}])
-        with self.assertRaises(TypeError): actions_to_wire(None)
-        with self.assertRaises(TypeError): actions_to_wire(TakeAction(Suit.HEARTS, Side.OFFER, 8))
-        with self.assertRaises(TypeError): actions_to_wire([None])
-        with self.assertRaises(TypeError): actions_to_wire([CancelAction(Suit.HEARTS, Side.BID)] * 65)
+        with self.assertRaises((TypeError, ValidationError)): actions_to_wire(None)
+        with self.assertRaises((TypeError, ValidationError)): actions_to_wire(TakeAction(suit=Suit.HEARTS, side=Side.OFFER, price=8))
+        with self.assertRaises((TypeError, ValidationError)): actions_to_wire([None])
+        with self.assertRaises((TypeError, ValidationError)): actions_to_wire([CancelAction(suit=Suit.HEARTS, side=Side.BID)] * 65)
 
 
 if __name__ == '__main__':

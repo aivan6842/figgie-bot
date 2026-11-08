@@ -36,6 +36,38 @@ class PythonTests(unittest.TestCase):
         self.assertIs(process,self.engine.process)
         self.assertGreaterEqual(result['computeMs'],0)
 
+    def test_strategy_state_persists_and_resets_for_each_game(self):
+        with tempfile.TemporaryDirectory() as directory:
+            strategy = pathlib.Path(directory) / 'strategy.py'
+            strategy.write_text(
+                'from figgie_bot.models import QuoteAction, Suit, Side\n'
+                'class Strategy:\n'
+                '    def __init__(self):\n'
+                '        print("constructor diagnostics")\n'
+                '        self.calls = 0\n'
+                '    def decide(self, state):\n'
+                '        self.calls += 1\n'
+                '        return [QuoteAction(suit=Suit.HEARTS, side=Side.BID, price=self.calls)]\n'
+            )
+            engine = PythonEngine(strategy)
+            raw = state()
+            raw.update(matchId='match-a', round=1)
+            def price(client='tab'):
+                return engine.decide(raw, client)['actions'][0]['price']
+            try:
+                self.assertEqual(price(), 1)
+                process = engine.process
+                self.assertEqual(price(), 2)
+                raw['round'] = 2
+                self.assertEqual(price(), 1)
+                self.assertEqual(price(), 2)
+                raw['matchId'] = 'match-b'
+                self.assertEqual(price(), 1)
+                self.assertEqual(price('another-tab'), 1)
+                self.assertIs(engine.process, process)
+            finally:
+                engine.close()
+
     def test_single_action_variants(self):
         for cash, expected in [
             (994, {'kind':'quote','suit':'clubs','side':'bid','price':4}),
@@ -102,7 +134,7 @@ class PythonTests(unittest.TestCase):
     def test_import_timeout_also_covers_input_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             strategy=pathlib.Path(directory)/'strategy.py'
-            strategy.write_text('import time\ntime.sleep(2)\ndef decide(state): return []\n')
+            strategy.write_text('import time\ntime.sleep(2)\nclass Strategy:\n    def decide(self, state): return []\n')
             engine=PythonEngine(strategy,timeout=0.1)
             s=state();s['padding']='x'*40000
             started=time.monotonic()

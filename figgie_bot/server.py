@@ -48,9 +48,15 @@ class PythonEngine:
         self.versions = {}
         self.closed = False
 
-    def encode_request(self, state, request_id):
+    def encode_request(self, state, request_id, client_id):
         validate_state(state)
-        return (json.dumps({'id': request_id, 'state': state}, allow_nan=False, separators=(',', ':')) + '\n').encode()
+        match_id = state.get('matchId')
+        round_number = state.get('round')
+        if match_id is not None and (not isinstance(match_id, str) or not 1 <= len(match_id) <= 100):
+            raise ValueError('Invalid match ID')
+        if round_number is not None:
+            integer(round_number)
+        return (json.dumps({'id': request_id, 'game': [client_id, match_id, round_number], 'state': state}, allow_nan=False, separators=(',', ':')) + '\n').encode()
 
     def tag_request(self, data, request_id):
         return data.replace(b'{"id":0,', f'{{"id":{request_id},'.encode(), 1)
@@ -99,7 +105,7 @@ class PythonEngine:
 
     def decide(self, state, client_id='local', version=None):
         # Validate first: malformed input must not interrupt a valid computation.
-        data = self.encode_request(state, 0)
+        data = self.encode_request(state, 0, client_id)
         if not isinstance(client_id, str) or not 1 <= len(client_id) <= 100:
             raise ValueError('Invalid client ID')
         with self.lock:
@@ -227,7 +233,7 @@ def handler_for(engine):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--strategy', type=pathlib.Path, help='Python file defining decide(state); default: strategies/observe.py')
+    parser.add_argument('--strategy', type=pathlib.Path, help='Python file defining a Strategy class; default: strategies/observe.py')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--timeout', type=float, default=10, help='hard computation timeout in seconds')
     args = parser.parse_args()

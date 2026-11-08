@@ -1,8 +1,11 @@
 """Exercise the user's threshold strategy against typed market states."""
 import unittest
 from figgie_bot.models import MarketState, Side, Suit, TakeAction, QuoteAction
-from strategies.simple import decide
-from strategies.observe import decide as observe
+from strategies.simple import Strategy as SimpleStrategy
+from strategies.observe import Strategy as ObserveStrategy
+
+decide = SimpleStrategy().decide
+observe = ObserveStrategy().decide
 
 
 def state(cash=350):
@@ -33,7 +36,7 @@ class StrategyTests(unittest.TestCase):
         raw['quotes']['spades']['bid']={'seatId':1,'price':10}
         raw['quotes']['clubs']['bid']={'seatId':2,'price':12}
         raw['quotes']['diamonds']['offer']={'seatId':3,'price':3}
-        self.assertEqual(decide(MarketState.from_wire(raw)),[TakeAction(Suit.SPADES,Side.BID,10)])
+        self.assertEqual(decide(MarketState.from_wire(raw)),[TakeAction(suit=Suit.SPADES,side=Side.BID,price=10)])
 
     def test_ignores_own_quotes_and_cards_not_owned(self):
         raw=state()
@@ -45,7 +48,7 @@ class StrategyTests(unittest.TestCase):
     def test_buy_other_players_offer(self):
         raw=state(cash=3)
         raw['quotes']['clubs']['offer']={'seatId':2,'price':3}
-        self.assertEqual(decide(MarketState.from_wire(raw)),[TakeAction(Suit.CLUBS,Side.OFFER,3)])
+        self.assertEqual(decide(MarketState.from_wire(raw)),[TakeAction(suit=Suit.CLUBS,side=Side.OFFER,price=3)])
 
     def test_thresholds(self):
         raw=state()

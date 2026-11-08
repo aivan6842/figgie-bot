@@ -1,6 +1,6 @@
 # Figgie bot
 
-A browser adapter connected to a **Python strategy running on your computer**, outside Chrome. No build step, third-party Python packages, or cloud server is required.
+A browser adapter connected to a **Python strategy running on your computer**, outside Chrome. No build step or cloud server is required. Python dependencies are managed with uv.
 
 Your strategy has one entry point:
 
@@ -18,7 +18,7 @@ The included [`strategies/observe.py`](strategies/observe.py) returns `[]` (no a
 
 ```text
 figgie_bot/                 Python application
-  models.py                  Typed immutable state/actions and JSON conversion
+  models/                    Typed immutable state/actions and JSON conversion
   server.py                  Local HTTP server and worker cancellation
   worker.py                  Strategy process and JSON transport
 strategies/                 Trading strategies
@@ -64,7 +64,7 @@ uv run python -m figgie_bot --strategy strategies/simple.py
 
 uv manages dependencies in `pyproject.toml` and `uv.lock`, with the local environment in `.venv/` (ignored by Git). `.python-version` selects Python 3.14, matching the interpreter available for this setup; the project supports Python 3.10 or newer. `uv sync` creates or updates the environment, and `uv run` uses it without manual activation.
 
-Add simulation dependencies with `uv add PACKAGE_NAME`; uv updates both project metadata and the lockfile. Commit those files, not `.venv/`. The strategy worker uses the same interpreter/environment as the server, so installed packages are available to your strategy. There are no third-party dependencies by default.
+Add simulation dependencies with `uv add PACKAGE_NAME`; uv updates both project metadata and the lockfile. Commit those files, not `.venv/`. The strategy worker uses the same interpreter/environment as the server, so installed packages are available to your strategy. Pydantic handles model validation and serialization.
 
 If you prefer an activated shell, run `source .venv/bin/activate`, then `python -m figgie_bot`.
 
@@ -86,14 +86,14 @@ The extension uses an isolated relay and service worker to reach localhost. Its 
 
 ## Write your Python strategy
 
-Edit [`strategies/simple.py`](strategies/simple.py), then run it with `uv run python -m figgie_bot --strategy strategies/simple.py`. `decide` receives a real immutable `MarketState` instance, not a dictionary. Types are defined in [`figgie_bot/models.py`](figgie_bot/models.py):
+Edit [`strategies/simple.py`](strategies/simple.py), then run it with `uv run python -m figgie_bot --strategy strategies/simple.py`. Define a `Strategy` class with a no-argument constructor and a `decide(self, state)` method. `decide` receives a real immutable `MarketState` instance, not a dictionary. Types are defined in [`figgie_bot/models/__init__.py`](figgie_bot/models/__init__.py):
 
 - `state.self`: `PlayerState` with `seat_id`, `cash`, and a `SuitMap[int]` hand.
 - `state.quotes`: `SuitMap[Market]`, each containing `bid: Quote | None`, `offer: Quote | None`, and `last_price: int | None`.
 - `state.recent_trades`: a tuple of up to 30 `Trade` objects, newest first.
 - `state.time_remaining_seconds`: `float | None`.
 
-For example, use `state.self.hand.hearts` or `state.self.hand[Suit.HEARTS]`, and check `state.quotes.hearts.offer is not None` before accessing its price. Frozen dataclasses, immutable suit maps, and tuples prevent accidental state mutation. Python field names use snake_case; the worker converts the browser's camelCase JSON at the boundary.
+For example, use `state.self.hand.hearts` or `state.self.hand[Suit.HEARTS]`, and check `state.quotes.hearts.offer is not None` before accessing its price. Frozen Pydantic models, immutable suit maps, and tuples prevent accidental state mutation. Python field names use snake_case; the worker converts the browser's camelCase JSON at the boundary.
 
 Return a list of typed actions; use `[]` to do nothing:
 
@@ -102,20 +102,27 @@ from figgie_bot.models import (
     Action, MarketState, QuoteAction, CancelAction, TakeAction, Side, Suit,
 )
 
-def decide(state: MarketState) -> list[Action]:
-    # Implement your simulation here.
-    return []
+class Strategy:
+    def __init__(self):
+        self.decisions = 0
+
+    def decide(self, state: MarketState) -> list[Action]:
+        self.decisions += 1
+        # Store game-specific history and caches on self.
+        return []
 
 # Action shapes (examples, not strategy recommendations):
-QuoteAction(Suit.HEARTS, Side.BID, price=8)     # Post a bid
-CancelAction(Suit.HEARTS, Side.OFFER)          # Cancel your offer
-TakeAction(Suit.HEARTS, Side.OFFER, price=8)   # Buy the existing offer
-TakeAction(Suit.HEARTS, Side.BID, price=8)     # Sell into the existing bid
+QuoteAction(suit=Suit.HEARTS, side=Side.BID, price=8)     # Post a bid
+CancelAction(suit=Suit.HEARTS, side=Side.OFFER)          # Cancel your offer
+TakeAction(suit=Suit.HEARTS, side=Side.OFFER, price=8)   # Buy the existing offer
+TakeAction(suit=Suit.HEARTS, side=Side.BID, price=8)     # Sell into the existing bid
 ```
+
+Construct models with keyword arguments, as shown above.
 
 `Action` is the union `QuoteAction | CancelAction | TakeAction`. Prices are required for quotes and acceptances, and absent from cancellations. Enum values prevent string typos in typed strategy code. The worker also validates input values and the entire returned list at runtime: invalid prices, enum values, dictionary actions, `None`, and non-list returns are rejected. No coercion from strings to prices is performed. Your editor/type checker can check the annotated API; Python itself enforces the value constraints at these boundaries.
 
-Return `[]` to do nothing, `[action]` for one order, or several actions in priority order. Lists are limited to 64 actions; execution is paced at one submission per 100ms. Prices must be integer chips from 1 to 99. `decide` must be a regular synchronous function, not an `async def` coroutine. Match lifecycle, socket messages, and quote IDs remain outside the strategy.
+Return `[]` to do nothing, `[action]` for one order, or several actions in priority order. Lists are limited to 64 actions; execution is paced at one submission per 100ms. Prices must be integer chips from 1 to 99. `decide` must be a regular synchronous method, not an `async def` coroutine. Match lifecycle, socket messages, and quote IDs remain outside the strategy.
 
 Strategies must use typed state attribute access and return `list[Action]`, not dictionaries, a bare action, or `None`. The worker serializes the list to the browser's `actions` array.
 
@@ -123,15 +130,15 @@ Lists express ordered intentions, not an atomic transaction. After each 100ms wa
 
 For this update, restart the server **and reload the extension/game tab** to use version `0.6.0` with paced multi-action execution. Save any recording before refreshing.
 
-Ordinary `print()` calls from your strategy and import-time code are redirected to the server terminal, preserving the worker's JSON transport. Exceptions print a traceback there and disarm browser execution. `computeMs` measures `decide`, excluding interpreter startup/imports; `roundTripMs` also includes startup, imports, transport, and bridge overhead.
+Ordinary `print()` calls from your strategy and import-time code are redirected to the server terminal, preserving the worker's JSON transport. Exceptions print a traceback there and disarm browser execution. `computeMs` measures construction (when needed) and `decide`, excluding interpreter startup/imports; `roundTripMs` also includes startup, imports, transport, and bridge overhead.
 
-The worker imports your strategy once and reuses it for completed consecutive requests. Keep decisions based on the supplied state; Python globals and imported modules may be lost when computation is cancelled.
+The worker imports your strategy once and creates a `Strategy()` on the first state of each game. It reuses that object for consecutive decisions in the same match and round, preserving instance attributes. A change of match, round, or browser client creates a fresh instance, so multiple games in one session do not share instance state. Pausing or reconnecting within the same game does not itself reset the instance. Reload the extension and game tab after this update so the browser sends match and round identifiers.
 
 ## New states cancel old computations
 
 When a newer state arrives during a calculation, the server **kills the old strategy process and starts a new process for the latest state**. It does not wait for the old simulation to finish. Request versions reject older requests arriving late, and the browser ignores obsolete responses.
 
-This keeps the simple `decide(state)` interface and forcibly interrupts CPU-bound Python. It also **resets globals, caches, random generator state, and imported modules**. Python interpreter startup and imports repeat after cancellation; include that overhead when measuring end-to-end decision latency. The server remains running throughout. Do not launch independent simulation subprocesses from your strategy yet: cancellation manages the strategy worker, not an arbitrary descendant process tree.
+This keeps the synchronous `Strategy.decide(state)` interface and forcibly interrupts CPU-bound Python. It also **resets the strategy instance, globals, caches, random generator state, and imported modules**, even within the same game. Instance state therefore persists only while the worker survives; it is not durable across cancellation, timeout, strategy errors, or server restarts. Python interpreter startup and imports repeat after cancellation; include that overhead when measuring end-to-end decision latency. The server remains running throughout. Do not launch independent simulation subprocesses from your strategy yet: cancellation manages the strategy worker, not an arbitrary descendant process tree.
 
 Quote updates, trades, and quote removals/cancellations trigger strategy requests. Synchronous market-event bursts are combined into one latest-state request. Timer ticks and profile updates do not start or interrupt computations. Time remaining is still included, using the latest value, when a market update is sent. Initial connection, round start/resume, and reconnection can also seed a decision. During busy markets, long simulations may be repeatedly interrupted, so measure how many decisions actually finish. Responses older than 1,000ms are discarded by default:
 
