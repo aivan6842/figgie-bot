@@ -12,6 +12,14 @@ class Suit(str, Enum):
     DIAMONDS = 'diamonds'
     HEARTS = 'hearts'
 
+    @classmethod
+    def common_suit(cls, target_suit: "Suit") -> "Suit":
+        """Returns the common suit given target suit"""
+        if target_suit == cls.SPADES: return cls.CLUBS
+        if target_suit == cls.CLUBS: return cls.SPADES
+        if target_suit == cls.DIAMONDS: return cls.HEARTS
+        return cls.DIAMONDS 
+
 
 class Side(str, Enum):
     BID = 'bid'
