@@ -76,6 +76,7 @@
       spectator: store.user?.isSpectator, timeLeft: store.timeLeftInMatch,
       self: me ? { seatId: me.seatId, chipCount: me.chipCount, currentHand: me.currentHand } : null,
       quotes: store.tradeRow,
+      tradeCount: store.tradeHistory?.filter(t => t.type === "trade").length ?? 0,
       recentTrades: store.tradeHistory?.filter(t => t.type === "trade").slice(0, 30).map(t => ({
         suit: t.suit, price: t.price, buyer: t.buyer?.seatId, seller: t.seller?.seatId, timestamp: t.timestamp
       })),
@@ -93,6 +94,8 @@
     } : null;
     return {
       schemaVersion: 1,
+      playerSeats: (s.players ?? []).map(p => p.seatId),
+      tradeCount: s.tradeCount,
       matchId, round,
       self: { seatId: s.self.seatId, cash: s.self.chipCount,
         hand: Object.fromEntries(SUITS.map(suit => [suit, s.self.currentHand?.[suit] ?? 0])) },
