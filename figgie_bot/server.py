@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import urlsplit
 
 from figgie_bot.models.market import MarketState
 
@@ -39,12 +40,16 @@ class Cancelled(RuntimeError):
 
 class PythonEngine:
     """Cancel obsolete workers; commit strategy checkpoints only for valid current results."""
-    def __init__(self, strategy, timeout=10, init_timeout=60):
+    def __init__(self, strategy, timeout=10, init_timeout=60, model=None, base_url=None):
         self.timeout = timeout
         self.init_timeout = init_timeout
         self.strategy = pathlib.Path(strategy).resolve()
         self.command = [sys.executable, '-u', '-m', 'figgie_bot.worker',
                         '--strategy', str(self.strategy)]
+        if model is not None:
+            self.command.extend(['--model', model])
+        if base_url is not None:
+            self.command.extend(['--base-url', base_url])
         self.process = None
         self.active = None
         self.initializing = None
@@ -327,19 +332,41 @@ def handler_for(engine):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--strategy', type=pathlib.Path, help='Python file defining a Strategy class; default: strategies/observe.py')
+    parser.add_argument('--model', help='Model ID or local server alias; selects strategies/agentic.py')
+    parser.add_argument('--base-url', help='Use llama.cpp chat completions, e.g. http://127.0.0.1:8080/v1 (no API key)')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--init-timeout', type=float, default=60, help='hard per-game initialization timeout in seconds')
     parser.add_argument('--timeout', type=float, default=10, help='hard computation timeout in seconds')
     args = parser.parse_args()
+    if args.base_url is not None:
+        url = urlsplit(args.base_url)
+        if url.scheme not in ('http', 'https') or not url.hostname or url.query or url.fragment or url.username or url.password:
+            parser.error('--base-url must be an HTTP(S) URL without credentials, query, or fragment')
+        if not args.model:
+            parser.error('--base-url requires --model')
+        args.base_url = args.base_url.rstrip('/')
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('--timeout must be positive and finite')
     if not math.isfinite(args.init_timeout) or args.init_timeout <= 0:
         parser.error('--init-timeout must be positive and finite')
-    strategy = args.strategy or pathlib.Path(__file__).resolve().parents[1] / 'strategies/observe.py'
+    strategy = args.strategy or pathlib.Path(__file__).resolve().parents[1] / ('strategies/agentic.py' if args.model else 'strategies/observe.py')
+    agentic = pathlib.Path(__file__).resolve().parents[1] / 'strategies/agentic.py'
+    if args.model is not None and not args.model.strip():
+        parser.error('--model must not be empty')
+    if args.model and strategy.resolve() != agentic:
+        parser.error('--model is only supported with strategies/agentic.py')
+    if strategy.resolve() == agentic:
+        if not args.model:
+            parser.error('agentic strategy requires --model')
+        if not args.base_url and not os.environ.get('OPENAI_API_KEY', '').strip():
+            parser.error('agentic strategy requires OPENAI_API_KEY')
     if not strategy.is_file():
         parser.error(f'Python strategy file not found: {strategy}')
-    engine = PythonEngine(strategy, args.timeout, args.init_timeout)
+    engine = PythonEngine(strategy, args.timeout, args.init_timeout, model=args.model, base_url=args.base_url)
     description = f'Python: {strategy.resolve()}'
+    if args.model:
+        description += f'\nModel: {args.model}'
+        description += f'\nEndpoint: {args.base_url or "https://api.openai.com/v1"}'
     try:
         server = http.server.ThreadingHTTPServer(('127.0.0.1', args.port), handler_for(engine))
     except OSError as error:
