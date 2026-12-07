@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import inspect
 import json
+import os
 import pathlib
 import pickle
 import sys
@@ -40,7 +41,15 @@ def load_strategy(path: pathlib.Path) -> type[BaseStrategy]:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--strategy', type=pathlib.Path, required=True)
+    parser.add_argument('--model')
+    parser.add_argument('--base-url')
     args = parser.parse_args()
+    if args.model:
+        os.environ['FIGGIE_MODEL'] = args.model
+    if args.base_url:
+        os.environ['FIGGIE_BASE_URL'] = args.base_url
+    else:
+        os.environ.pop('FIGGIE_BASE_URL', None)
     strategy_class = load_strategy(args.strategy.resolve())
     for line in sys.stdin:
         request_id = None
