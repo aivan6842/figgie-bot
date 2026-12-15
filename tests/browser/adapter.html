@@ -13,11 +13,16 @@ class MockSocket {
 let socket=new MockSocket();
 const store={matchId:'test-match',currentRound:1,matchState:2,isPaused:false,isRoundEnded:false,timeLeftInMatch:100,
  user:{playfabId:'me',isSpectator:false},
- players:[{playfabId:'me',seatId:0,chipCount:350,currentHand:{hearts:2}}, {playfabId:'other',seatId:1,currentHand:{hearts:999}}],
+ players:[{playfabId:'me',seatId:0,chipCount:350,currentHand:{hearts:2}}, {playfabId:'other',seatId:1,isBot:true,currentHand:{hearts:999}}],
  tradeRow:{hearts:{offer:{seatId:1,price:10,tradeId:'quote-1'}}},tradeHistory:[]};
 globalThis.__r=id=>id===1303?{connectSocket:{getSocket:()=>socket}}:{getGameStore:()=>store};
+const recordingRequests=[];
 const nativeMock={pending:[],count:0,reply(request,result){window.postMessage({channel:'figgie-native-v1',kind:'response',id:request.id,...result},location.origin);}};
 window.addEventListener('message', e=>{
+ if(e.data?.channel==='figgie-native-v1' && e.data.kind==='record'){
+  recordingRequests.push(e.data.recording);
+  nativeMock.reply(e.data,{file:'2026-12-13T21-52-00Z.jsonl'});
+ }
  if(e.data?.channel==='figgie-native-v1' && e.data.kind==='request'){
   nativeMock.count++;nativeMock.pending.push(e.data);
  }
@@ -179,6 +184,57 @@ window.addEventListener('message', e=>{
   figgieBot.disconnectNative();socket.receive('onDecrementTimer',{});await tick();
   await new Promise(r=>setTimeout(r,1200));
   check(nativeMock.count===count,'explicit disconnect stops automatic requests and retries');
+  const recordingToggle=document.querySelector('#figgie-bot-panel').shadowRoot.getElementById('record-game');
+  check(!recordingToggle.checked && recordingRequests.length===0,'disk recording is opt-in');
+  const dryRunDecision = figgieBot.connectNative();
+  const dryRunRequest = await request();
+  recordingToggle.checked=true;recordingToggle.onchange();
+  nativeMock.reply(dryRunRequest, {actions:[{kind:'take',suit:'hearts',side:'offer',price:10}],computeMs:3});
+  await dryRunDecision;
+  check(figgieBot.records().at(-1).event === 'proposedAction', 'dry-run proposal remains in the diagnostic log');
+  figgieBot.disconnectNative();
+  const cap=figgieBot.config.maxRecords;
+  figgieBot.config.maxRecords=1;
+  socket.receive('onDecrementTimer',{time:42});
+  const history=[{type:'trade',suit:'hearts',price:7,buyer:{seatId:1},seller:{seatId:0},timestamp:42}];
+  socket.receive('onEventSetTradeValue',{suit:'hearts',type:'offer',price:7,seatId:0,tradeId:'recorded-offer'});
+  socket.receive('onEventCompleteTrade',{suit:'hearts',price:7,tradeid:'recorded-offer',traderIds:{buyer:1,seller:0},newTradeHistory:history});
+  check(figgieBot.records().at(-1).payload.newTradeHistory.length===1,'diagnostic log keeps original fill payload');
+  socket.receive('onMatchStateChanged',{matchState:3,newTradeHistory:history});
+  store.isRoundEnded=true;
+  store.players[1].startingHand={hearts:2};
+  socket.receive('onRoundEnded',{players:{seatId:1}});
+  await Promise.resolve();
+  store.isRoundEnded=false;
+  socket.receive('onNewRound',{currentRound:2});
+  store.currentRound=2;
+  socket.receive('onEventCompleteTrade',{suit:'hearts',price:7,tradeId:'recorded-offer',traderIds:{buyer:1,seller:0}});
+  socket.receive('onEventSetTradeValue',{suit:'hearts',type:'bid',price:7,seatId:0,tradeId:'recorded-bid'});
+  socket.receive('onEventCompleteTrade',{suit:'hearts',price:7,tradeId:'recorded-bid',traderIds:{buyer:0,seller:1}});
+  socket.receive('onEventSetTradeValue',{suit:'hearts',type:'bid',price:6,seatId:1,tradeId:'bot-bid'});
+  socket.receive('onEventCompleteTrade',{suit:'hearts',price:6,tradeId:'bot-bid',traderIds:{buyer:1,seller:0}});
+  socket.receive('onEventCancelTrade',{suit:'hearts',seatId:1});
+  socket.receive('onDecrementTimer',{time:99});
+  recordingToggle.checked=false;recordingToggle.onchange();
+  socket.receive('onDecrementTimer',{time:41});
+  for(let i=0;i<30 && recordingRequests.length<6;i++)await tick();
+  check(recordingRequests.length===6 && recordingRequests.every(r=>r.matchId===store.matchId),
+    'disk capture includes bot actions and the final reveal');
+  const [labeledOffer,finalState,roundEnd,labeledBid,botQuote,botCancel]=recordingRequests.map(r=>r.entry);
+  check([labeledOffer,labeledBid,botQuote,botCancel].every(row=>row.actorIsBot===true) &&
+    [botQuote.event,botCancel.event].join(',')==='onEventSetTradeValue,onEventCancelTrade',
+    'disk capture attributes all action rows to bots');
+  check(finalState.event==='onMatchStateChanged' && finalState.payload.newTradeHistory.length===1 &&
+    roundEnd.event==='onRoundEnded' && roundEnd.revealedHands[1].startingHand.hearts===2,
+    'disk recording retains the settlement history and revealed starting hands');
+  check(recordingRequests.map(r=>r.round).join(',')==='1,1,1,2,2,2','round changes isolate quote attribution and file identity');
+  check(labeledOffer.makerSeatId===0 && labeledOffer.takerSeatId===1 &&
+    labeledOffer.actorSeatId===1 && labeledOffer.actorIsBot===true,'offer fill attributes the decision to the bot buyer');
+  check(labeledBid.makerSeatId===0 && labeledBid.takerSeatId===1 && labeledBid.actorIsBot===true,
+    'bid fill attributes the decision to the bot seller');
+  const fill=labeledOffer.payload;
+  check(!('newTradeHistory' in fill) && fill.tradeTimeRemainingSeconds===42,'disk fill preserves server countdown without cumulative trade history');
+  figgieBot.config.maxRecords=cap;
   const oldSocket=socket;socket=new MockSocket();await new Promise(r=>setTimeout(r,1100));
   check(oldSocket.any.size===0 && socket.any.size===1,'game socket replacement cleans listeners');
   figgieBot.stop();check(socket.any.size===0 && socket.out.size===0 && socket.connected,'stop leaves game connection intact');
@@ -203,6 +259,69 @@ window.addEventListener('message', e=>{
   nativeMock.reply(initialized,{actions:[],computeMs:1});await tick();await tick();
   check(figgieBot.status().warning==='' && figgieBot.status().decisions===2,'initialization completion resumes decisions');
   store.timeLeftInMatch=99;
+  figgieBot.disconnectNative();
+  const restartPanel = document.getElementById('figgie-bot-panel').shadowRoot;
+  const recordGame = restartPanel.getElementById('record-game');
+  if (!recordGame.checked) recordGame.click();
+  const restart = restartPanel.getElementById('auto-restart');
+  const gameRoot = document.createElement('div');
+  gameRoot.id = 'root';
+  document.body.append(gameRoot);
+  const steps = [];
+  let gameplayMounted = true;
+  store.isRoundEnded = false;
+  store.players = [0, 1, 2, 3].map(seatId => ({
+   playfabId: seatId === 0 ? 'me' : 'bot' + seatId, seatId, isBot: seatId > 0, chipCount: 350
+  }));
+  gameRoot.innerHTML = '<button>End Game</button>';
+  gameRoot.firstChild.onclick = () => {
+   steps.push('end');
+   setTimeout(() => { gameplayMounted = false; }, 650);
+   gameRoot.innerHTML = '<button>Create New</button>';
+   gameRoot.firstChild.onclick = () => {
+    steps.push('create tab');
+    gameRoot.innerHTML = '<section><div dir="auto">Standard</div><button>Create Game</button></section>' +
+     '<section><div dir="auto">Learning</div><button>Create Game</button></section>';
+    gameRoot.querySelector('button').onclick = createStandard;
+   };
+   function createStandard() {
+    if (gameplayMounted) { steps.push('gameplay still mounted'); return; }
+    steps.push('standard');
+    store.matchId = 'fresh-game';
+    gameRoot.innerHTML = `
+     <div><div dir="auto">Allow players to join?</div><button>No</button><div dir="auto">Yes</div></div>
+     <div><div dir="auto">Bot Difficulty</div><button>Hard</button><div dir="auto">Easy</div></div>
+     ${'<div tabindex="0"><svg viewBox="0 0 171.23 171.25"><path d="m113.88 35.03"/></svg></div>'.repeat(4)}
+     <button>Are you ready?</button>`;
+    for (const button of gameRoot.querySelectorAll('button:not(:last-child)')) {
+     button.onclick = () => {
+      steps.push(button.textContent);
+      button.nextElementSibling.textContent = button.textContent;
+     };
+    }
+    for (const seat of gameRoot.querySelectorAll('[tabindex="0"]')) {
+     seat.onclick = () => { steps.push('bot'); seat.remove(); };
+    }
+    gameRoot.lastElementChild.onclick = () => {
+     steps.push('ready');
+     for (const player of store.players) {
+      player.startingChipCount = 350;
+      player.chipCount = 300;
+     }
+     store.isRoundEnded = false;
+     store.currentRound = 1;
+     socket.receive('onMatchStarted', {currentRound: 1});
+     gameRoot.replaceChildren();
+    };
+   }
+  };
+  restart.click();
+  socket.receive('onRoundEnded', {});
+  await new Promise(r => setTimeout(r, 2200));
+  check(steps.join(',') === 'end,create tab,standard,No,Hard,bot,bot,bot,ready', 'auto-restart uses fresh game controls');
+  check(restartPanel.getElementById('restart-status').textContent === 'Recording fresh game', 'auto-restart verifies the new deal');
+  recordGame.click();
+  check(!restart.checked && restart.disabled, 'stopping recording disables auto-restart');
   figgieBot.stop();
   document.getElementById('result').textContent=results.join('\n')+'\nALL PASSED';
  }catch(error){document.getElementById('result').textContent=results.join('\n')+'\nFAIL '+error.message+'\n'+error.stack;}

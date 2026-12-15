@@ -5,6 +5,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const allowed = sender.id === chrome.runtime.id &&
     /^https:\/\/(www\.)?figgie\.com\//.test(sender.url || '') && sender.frameId === 0;
   if (!allowed) { sendResponse({ error: 'Unrecognized Figgie page' }); return; }
+  if (message.recording) {
+    (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const result = await fetch('http://127.0.0.1:8765/record', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Figgie-Bridge': '1' },
+          body: JSON.stringify(message.recording), signal: controller.signal
+        });
+        const response = await result.json();
+        sendResponse(result.ok ? response : { error: response.error, errorCode: result.status === 400 ? 'invalid' : 'connection' });
+      } catch (error) {
+        sendResponse({ error: error.message, errorCode: 'connection' });
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    return true;
+  }
   if (typeof message.clientId !== 'string' || message.clientId.length > 100 ||
       !Number.isSafeInteger(message.version) || message.version < 1) {
     sendResponse({error:'Invalid native request identity'}); return;

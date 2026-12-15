@@ -29,6 +29,10 @@ window.addEventListener('message',e=>{if(e.data?.channel==='figgie-native-v1' &&
   check(!!rejected.error && calls.length===1,'background rejects subframe senders');
   backgroundListener({type:'figgie-native-v1',clientId:'test-client',version:1,state:{}},{id:'test-extension',url:'https://www.figgie.com/play/',frameId:0},r=>rejected=r);
   check(rejected.cancelled && calls.length===1,'older extension requests cannot replace newer states');
+  window.postMessage({channel:'figgie-native-v1',kind:'record',id:'record',recording:{matchId:'match',entry:{seq:1}}},location.origin);
+  await tick();await tick();await tick();
+  check(calls.at(-1).url==='http://127.0.0.1:8765/record' && JSON.parse(calls.at(-1).options.body).matchId==='match','recording uses its own fixed endpoint');
+  check(responses.at(-1).id==='record','recording response preserves request identity');
   fetchError=true;
   window.postMessage({channel:'figgie-native-v1',kind:'request',id:'two',clientId:'test-client',version:2,state:{}},location.origin);
   await tick();await tick();await tick();

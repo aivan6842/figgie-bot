@@ -237,6 +237,16 @@ If those methods are missing, an older adapter is loaded or DevTools is in the w
 
 ## Recordings and tests
 
+Start the local Python server and check **Record game to disk** in the adapter before joining or starting a game. This works with **Dry run** checked. The server writes one JSON Lines file per round under the repository's gitignored `data/` directory. Names use UTC date and time to the second, for example `2026-12-13T21-52-00Z.jsonl`, with a numeric suffix if that name is taken. The first line contains file metadata, including the match ID and round number. Each subsequent line is an event with its match ID, round and adapter instance ID.
+
+For unattended collection, enable **Auto-restart fresh games** alongside **Record game to disk** in dry run. Keep the results dialog open. The adapter waits for the completed round to save, uses **End Game**, opens **Create New**, clicks **Create Game** on the **Standard** card, disables human joins, selects **Hard**, adds three bots, and starts with **Are you ready?**. It checks that the new match begins in round 1 with three bots and 350 chips per seat. The checkbox resets on reload and switches off if a transition fails.
+
+Disk recordings contain incoming quotes, cancellations, and fills with `actorIsBot: true`, plus the final reveal. For a fill, the actor is the taker. The adapter matches the fill's quote ID against quotes from the same round, including human quotes. It checks the suit, price, and quote owner. Unattributed actions stay out of the file. A file opens on the first recorded bot action or reveal in a round. Start recording before the deal to capture opening quotes.
+
+Bot actions retain their browser receive time and monotonic elapsed milliseconds. Fill rows also carry maker and taker seats and the server countdown when the latest trade-history row matches. Sequence numbers can have gaps because they reflect the order of events received by the adapter.
+
+The final match-state event retains the sanitized trade history, including human fills and the hand snapshots Figgie reveals. The round-end event also saves the starting and final hands available in Figgie’s player store after settlement, including rounds without trades. Timer ticks and standalone human action rows stay in the browser diagnostic log. When the bridge is unavailable, keep the tab open while queued actions retry and wait for the saved status before closing or refreshing it. The checkbox resets on reload.
+
 Click **Download recording** or use `figgieBot.download()`. Events are retained in tab memory, with the newest 5,000 records kept. Refreshing/closing loses them. Clearing the log clears retained records; counters remain totals since injection.
 
 - `in`: game server events.

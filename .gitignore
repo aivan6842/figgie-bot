@@ -10,3 +10,6 @@ __pycache__/
 *.tmp
 *.bak
 *.swp
+
+# Streamed game recordings
+/data/

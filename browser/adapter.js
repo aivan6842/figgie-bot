@@ -15,6 +15,7 @@
     "onReconnectToMatch", "onEventTogglePause", "onEventToggleReplayMode", "onMatchStateChanged",
     "onRoundEnded"
   ]);
+  const DEAL_EVENTS = new Set(["onMatchStarted", "onNewRound", "onMatchRestarted", "onReconnectToMatch"]);
   const SECRET = /session|ticket|token|password|email|playfab|achievement|avatar|frameurl/i;
   const config = { socketModuleId: 1303, storeModuleId: 1261, maxRecords: 5000, console: false, maxDecisionAgeMs: 1000, reconnectDelayMs: 5000 };
   let running = true, socket = null, store = null, nativeEnabled = true, armed = false;
@@ -26,6 +27,11 @@
   let epoch = 0, revision = 0, inFlight = null, latestRequest = 0;
   let requestSequence = 0, nextRetryAt = 0, needsInitialDecision = true;
   const requests = new Map();
+  const recordingQueue = [];
+  const recordedQuotes = new Map();
+  let recordedMatch = null, recordedRound = null;
+  let recording = false, writingRecording = false, recordingRetry = 0;
+  let recordingFile = "", recordingError = "";
   const requestPrefix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const CHANNEL = "figgie-native-v1";
   function onNativeMessage(event) {
@@ -38,14 +44,43 @@
   }
   window.addEventListener("message", onNativeMessage);
   function requestNative(state, version) {
+    return requestBridge(`decision-${version}`, { kind: "request", clientId: requestPrefix, version, state });
+  }
+  function requestBridge(key, message) {
     return new Promise((resolve, reject) => {
-      const id = `${requestPrefix}-${version}`;
+      const id = `${requestPrefix}-${key}`;
       const timer = setTimeout(() => {
         requests.delete(id); reject(Object.assign(new Error("Local server timed out. Start uv run python -m figgie_bot."), { code: "connection" }));
       }, 15000);
       requests.set(id, { resolve, reject, timer });
-      window.postMessage({ channel: CHANNEL, kind: "request", id, clientId: requestPrefix, version, state }, location.origin);
+      window.postMessage({ channel: CHANNEL, id, ...message }, location.origin);
     });
+  }
+  async function flushRecording() {
+    if (writingRecording || !recordingQueue.length || Date.now() < recordingRetry) return;
+    writingRecording = true;
+    try {
+      while (recordingQueue.length) {
+        const item = recordingQueue[0];
+        try {
+          const result = await requestBridge(`record-${item.entry.seq}`, { kind: "record", recording: item });
+          recordingFile = result.file;
+          recordingError = "";
+          recordingQueue.shift();
+        } catch (error) {
+          recordingError = error.message;
+          if (error.code === "invalid") {
+            console.error("[figgieBot] Recording entry rejected", item.entry.seq, error);
+            recordingQueue.shift();
+          }
+          recordingRetry = Date.now() + 5000;
+          break;
+        }
+      }
+    } finally {
+      writingRecording = false;
+      if (!running) window.removeEventListener("message", onNativeMessage);
+    }
   }
   const subscribers = new Set();
   const startedAt = new Date().toISOString();
@@ -219,9 +254,89 @@
     return operation;
   }
 
+  function diskEntry(entry, game, roundNumber) {
+    if (recordedMatch !== game || recordedRound !== roundNumber ||
+        ["onMatchStarted", "onMatchRestarted"].includes(entry.event)) {
+      recordedQuotes.clear();
+      recordedMatch = game;
+      recordedRound = roundNumber;
+    }
+
+    if (entry.direction !== "in") return entry;
+    const payload = entry.payload ?? {};
+    const id = payload.tradeId ?? payload.tradeid;
+    const quoteId = typeof id === "string" && id &&
+      (payload.tradeId == null || payload.tradeid == null || payload.tradeId === payload.tradeid) ? id : null;
+    let actorSeatId = null;
+
+    if (entry.event === "onEventSetTradeValue") {
+      if (Number.isInteger(payload.seatId) && payload.seatId >= 0) actorSeatId = payload.seatId;
+      if (quoteId && actorSeatId !== null && SUITS.includes(payload.suit) &&
+          ["bid", "offer"].includes(payload.type) && Number.isInteger(payload.price)) {
+        const quote = { seat: actorSeatId, suit: payload.suit, side: payload.type, price: payload.price };
+        const prior = recordedQuotes.get(quoteId);
+        if (!recordedQuotes.has(quoteId)) recordedQuotes.set(quoteId, quote);
+        else if (prior && (prior.seat !== quote.seat || prior.suit !== quote.suit ||
+            prior.side !== quote.side || prior.price !== quote.price)) recordedQuotes.set(quoteId, null);
+      }
+    } else if (entry.event === "onEventCancelTrade") {
+      if (Number.isInteger(payload.seatId) && payload.seatId >= 0) actorSeatId = payload.seatId;
+    } else if (entry.event === "onEventCompleteTrade") {
+      const { buyer, seller } = payload.traderIds ?? {};
+      const quote = recordedQuotes.get(quoteId);
+      const maker = quote?.side === "bid" ? buyer : seller;
+      const taker = quote?.side === "bid" ? seller : buyer;
+      const matched = quote && quote.suit === payload.suit && quote.price === payload.price &&
+        quote.seat === maker && Number.isInteger(taker) && taker >= 0 && maker !== taker;
+      actorSeatId = matched ? taker : null;
+      entry = { ...entry, makerSeatId: matched ? maker : null, takerSeatId: actorSeatId };
+
+      const { newTradeHistory, ...fill } = payload;
+      entry.payload = fill;
+      const trade = newTradeHistory?.[0];
+      if (trade?.type === "trade" && trade.suit === fill.suit && trade.price === fill.price &&
+          fill.traderIds && trade.buyer?.seatId === buyer && trade.seller?.seatId === seller &&
+          Number.isFinite(trade.timestamp)) {
+        entry.payload = { ...fill, tradeTimeRemainingSeconds: trade.timestamp };
+      }
+    } else {
+      return entry;
+    }
+
+    const player = actorSeatId === null ? null : store?.players?.find(p => p.seatId === actorSeatId);
+    return { ...entry, actorSeatId, actorIsBot: player?.isBot ?? null };
+  }
+
   function record(direction, event, payload) {
     const entry = { seq: ++sequence, at: new Date().toISOString(), elapsedMs: performance.now() - startedPerf, direction, event, payload: clean(payload) };
     records.push(entry);
+    if (recording && direction === "in") {
+      const game = store?.matchId;
+      const roundNumber = store?.currentRound;
+      const startsDeal = DEAL_EVENTS.has(event);
+      // Socket catch-all listeners can run before Figgie updates its store.
+      // Process incoming events in order so human quotes can identify a bot taking them.
+      queueMicrotask(() => {
+        const eventGame = startsDeal ? store?.matchId : game;
+        const eventRound = startsDeal ? entry.payload?.currentRound ?? store?.currentRound : roundNumber;
+        if (!running || !eventGame || !Number.isInteger(eventRound) || eventRound < 1 ||
+            (entry.payload?.matchId && entry.payload.matchId !== eventGame)) return;
+        let recorded = diskEntry(entry, eventGame, eventRound);
+        const finalState = event === "onMatchStateChanged" && entry.payload?.matchState === 3;
+        if (event === "onRoundEnded") {
+          // Figgie applies the reveal to its player store before this microtask.
+          const revealedHands = store?.matchId === eventGame && store.currentRound === eventRound &&
+            store.isRoundEnded ? store.players?.map(({ seatId, isBot, startingHand, currentHand }) =>
+              ({ seatId, isBot, startingHand, currentHand })) : undefined;
+          if (revealedHands?.length) recorded = { ...entry, revealedHands: clean(revealedHands) };
+        } else if (!finalState && recorded.actorIsBot !== true) {
+          return;
+        }
+        recordingQueue.push({ matchId: eventGame, round: eventRound, adapterVersion: VERSION,
+          clientId: requestPrefix, entry: recorded });
+        void flushRecording();
+      });
+    }
     if (records.length > config.maxRecords) { records.shift(); dropped++; }
     if (direction === "in") received++;
     if (direction === "out") sent++;
@@ -239,9 +354,167 @@
     console.error("[figgieBot]", warning);
   }
 
+  let autoRestart = false, restartTask = null, restartStatus = "", endedMatch = null, closedMatch = null;
+  const gameControl = 'button, [role="button"], [tabindex="0"]';
+  function visibleControl(control) {
+    return (control.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ??
+      !!control.getClientRects().length) &&
+      !control.matches(':disabled, [aria-disabled="true"]');
+  }
+  function controls(label, root = document) {
+    return [...root.querySelectorAll(gameControl)]
+      .filter(control => control.textContent.trim() === label && visibleControl(control));
+  }
+  function lobbyIsActive() {
+    return controls("Create New").some(control => {
+      const { left, top, width, height } = control.getBoundingClientRect();
+      return control.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    });
+  }
+  function controlInSection(title, label) {
+    // The Standard and Learning cards share the same Create Game label.
+    const heading = [...document.querySelectorAll('#root [dir="auto"]')]
+      .find(node => node.textContent.trim() === title && node.getClientRects().length);
+    for (let section = heading?.parentElement; section && section.id !== "root"; section = section.parentElement) {
+      const matches = controls(label, section);
+      if (matches.length) return matches.length === 1 ? matches[0] : null;
+    }
+    return null;
+  }
+  function emptySeats() {
+    // Match the chair graphic inside each empty-seat control.
+    return [...document.querySelectorAll('svg[viewBox="0 0 171.23 171.25"] path[d^="m113.88 35.03"]')]
+      .map(path => path.closest(gameControl)).filter(control => control && visibleControl(control));
+  }
+  function botGame(state) {
+    return state?.self && state.players?.length === 4 &&
+      state.players.filter(player => player.isBot === true).length === 3 &&
+      state.players.some(player => player.seatId === state.self.seatId && player.isBot !== true);
+  }
+  async function restartGame(oldMatch, { managed = false, createNext = true } = {}) {
+    const task = {};
+    restartTask = task;
+    async function waitFor(description, find) {
+      restartStatus = description;
+      const deadline = performance.now() + 15000;
+      while (running && (managed || autoRestart) && recording && restartTask === task && !armed) {
+        const result = socket?.connected && find();
+        if (result) return result;
+        if (performance.now() >= deadline) break;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      throw new Error(description);
+    }
+    async function click(label, guard = () => true) {
+      const [control] = await waitFor(`Waiting for ${label}`, () => {
+        const matches = controls(label);
+        return guard() && matches.length === 1 && matches;
+      });
+      control.click();
+    }
+    async function select(setting, option) {
+      const group = await waitFor(`Waiting for ${setting}`, () =>
+        [...document.querySelectorAll('#root [dir="auto"]')]
+          .find(node => node.textContent.trim() === setting && node.getClientRects().length)?.parentElement);
+      const selected = () => [...group.querySelectorAll('[dir="auto"]')]
+        .some(node => node.textContent.trim() === option && !node.closest(gameControl) && node.getClientRects().length);
+      if (!selected()) {
+        const [control] = await waitFor(`Waiting for ${option}`, () => {
+          const matches = controls(option, group);
+          return matches.length === 1 && matches;
+        });
+        control.click();
+        await waitFor(`Confirming ${option}`, selected);
+      }
+    }
+    try {
+      const sameFinishedMatch = () => store?.matchId === oldMatch &&
+        (endedMatch === oldMatch || store.isRoundEnded);
+      if (oldMatch) {
+        await waitFor("Waiting for bot actions to save", () =>
+          sameFinishedMatch() && !recordingQueue.length && !writingRecording && !recordingError);
+        await click("End Game", sameFinishedMatch);
+        const lobbyOrConfirm = await waitFor("Waiting for the lobby or End Game confirmation", () => {
+          const [lobby] = controls("Create New");
+          const confirm = controlInSection("Players are waiting to join the next round.\nAre you sure?", "End Game");
+          return lobby || confirm;
+        });
+        if (lobbyOrConfirm.textContent.trim() === "End Game") lobbyOrConfirm.click();
+        if (!createNext) {
+          await waitFor("Waiting for the lobby", () => controls("Create New").length === 1);
+          return;
+        }
+      }
+      await click("Create New");
+      // Creating a match clears Figgie's player store. Let the prior gameplay
+      // screen unmount first, while it still has a player to render.
+      let retryCreateTabAt = performance.now() + 1000;
+      const standardCreate = await waitFor("Waiting for Standard → Create Game", () => {
+        const now = performance.now();
+        if (now < retryCreateTabAt) return null;
+        const control = controlInSection("Standard", "Create Game");
+        if (control) return control;
+        const tabs = controls("Create New");
+        if (tabs.length === 1) tabs[0].click();
+        retryCreateTabAt = now + 1000;
+        return null;
+      });
+      standardCreate.click();
+      await waitFor("Waiting for four empty seats in the new waiting room", () =>
+        controls("Hard").length === 1 && emptySeats().length === 4);
+      await select("Allow players to join?", "No");
+      await select("Bot Difficulty", "Hard");
+      for (let remaining = 4; remaining > 1; remaining--) {
+        const [seat] = await waitFor("Waiting for empty bot seats", () => {
+          const seats = emptySeats();
+          return seats.length === remaining && seats;
+        });
+        seat.click();
+        await waitFor("Waiting for the bot to join", () => emptySeats().length === remaining - 1);
+      }
+      await click("Are you ready?", () => emptySeats().length === 1);
+      const deal = await waitFor("Waiting for the first deal", () => task.deal);
+      if (deal.matchId === oldMatch || deal.round !== 1 || !botGame(deal) ||
+          deal.startingChipCounts.some(chips => chips !== 350)) {
+        throw new Error("Expected a fresh match with three bots and 350 chips per seat");
+      }
+      restartStatus = "Recording fresh game";
+      return { matchId: deal.matchId, round: deal.round };
+    } catch (error) {
+      if (restartTask === task) {
+        autoRestart = false;
+        restartStatus = `Auto-restart stopped · ${error.message}`;
+      }
+      if (managed) throw error;
+    } finally {
+      if (restartTask === task) restartTask = null;
+    }
+  }
+
+  function maybeRestartGame() {
+    if (autoRestart && recording && !armed && !restartTask && socket?.connected && store?.matchId &&
+        (endedMatch === store.matchId || store.isRoundEnded)) void restartGame(store.matchId);
+  }
+
   function dispatch(name, args) {
     if (!INCOMING.test(name)) return;
     record("in", name, args.length === 1 ? args[0] : args);
+    if (name === "onRoundEnded") endedMatch = store?.matchId ?? null;
+    if (name === "onMatchClosed" || name === "onHostCancelledMatch") {
+      const closedId = args[0]?.matchId;
+      if (!closedId || closedId === store?.matchId) closedMatch = store?.matchId ?? null;
+    }
+    if (DEAL_EVENTS.has(name)) endedMatch = closedMatch = null;
+    if (name === "onMatchStarted" && restartTask) {
+      const task = restartTask;
+      queueMicrotask(() => {
+        const state = snapshot();
+        if (state) task.deal = {
+          ...state,
+          startingChipCounts: store.players?.map(player => player.startingChipCount ?? player.chipCount) ?? []
+        };
+      });
+    }
     if (!DECISION_EVENTS.has(name)) return;
     revision++;
     if (["onMatchStarted", "onNewRound", "onMatchRestarted", "onReconnectToMatch", "onEventTogglePause", "onEventToggleReplayMode", "onRoundEnded"].includes(name)) disarm();
@@ -290,6 +563,7 @@
   }
 
   function poll() {
+    void flushRecording();
     try {
       if (typeof globalThis.__r !== "function") {
         warning = "Metro runtime unavailable. Open the Figgie game page."; return;
@@ -377,8 +651,12 @@
   </style><section><strong>Figgie bot · adapter</strong><div id="status"></div>
     <label class="mode-control"><input id="dry-run" type="checkbox" checked aria-describedby="execution-mode">Dry run</label>
     <span id="execution-mode" role="status" aria-live="polite"></span><pre id="stats"></pre>
+    <label class="mode-control"><input id="record-game" type="checkbox" aria-describedby="recording-status">Record game to disk</label>
+    <small id="recording-status" role="status"></small>
+    <label class="mode-control"><input id="auto-restart" type="checkbox">Auto-restart fresh games</label>
+    <small id="restart-status" role="status"></small>
     <button id="reconnect">Connect server</button><button id="download">Download recording</button><button id="clear">Clear log</button><button id="stop">Stop</button>
-    <details><summary>Recent events</summary><pre id="recent"></pre></details><small>No trading engine loaded.</small></section>`;
+    <details><summary>Recent events</summary><pre id="recent"></pre></details><small id="strategy-status">No trading engine loaded.</small></section>`;
   document.documentElement.append(host);
   const el = id => shadow.getElementById(id);
   function render() {
@@ -387,9 +665,17 @@
     el("dry-run").disabled = !armed && (!nativeEnabled || !ready);
     el("execution-mode").textContent = armed ? "LIVE — strategy actions are sent to Figgie" : "DRY RUN — strategy actions are logged only";
     el("status").textContent = modeError || (warning ? warning + (nextRetryAt > 0 ? " · retrying automatically" : "") : "") || `${connected ? "● Connected" : "○ Disconnected"} · ${armed ? "EXECUTION ARMED" : "Observation / dry run"}`;
+    el("record-game").checked = recording;
+    el("auto-restart").checked = autoRestart;
+    el("auto-restart").disabled = !recording || armed;
+    el("restart-status").textContent = restartStatus;
+    el("recording-status").textContent = recordingError ? `Recording error: ${recordingError} · ${recordingQueue.length} pending`
+      : recordingQueue.length ? `Writing ${recordingQueue.length} event(s)…`
+      : recording && (!store?.matchId || !store?.currentRound) ? "Waiting for a round"
+      : recordingFile ? `Saved to data/${recordingFile}` : recording ? "Waiting for game events" : "";
     el("stats").textContent = `Received: ${received}   Sent: ${sent}\nStored: ${records.length}   Dropped: ${dropped}\nLocal: ${nativeEnabled ? (inFlight ? "computing" : "enabled") : "disconnected"}\nDecisions: ${decisions}  Compute: ${lastDecisionMs == null ? "—" : lastDecisionMs.toFixed(2) + "ms"}\nRound trip: ${lastRoundTripMs == null ? "—" : lastRoundTripMs.toFixed(2) + "ms"}\nMatch: ${matchId || "none"}\nTransport: ${socket?.io?.engine?.transport?.name || "unknown"}\nLast: ${lastEvent?.event || "waiting"}`;
     el("recent").textContent = records.slice(-8).map(r => `${r.seq} ${r.direction} ${r.event}`).join("\n");
-    shadow.querySelector("small").textContent = nativeEnabled ? `Python strategy · ${ready ? "synchronized" : faulted ? "error; inspect console" : "waiting for active round"}` : "Local server not connected.";
+    el("strategy-status").textContent = nativeEnabled ? `Python strategy · ${ready ? "synchronized" : faulted ? "error; inspect console" : "waiting for active round"}` : "Local server not connected.";
   }
   function download() {
     const data = { schemaVersion: 1, adapterVersion: VERSION, startedAt, exportedAt: new Date().toISOString(), dropped, records };
@@ -406,7 +692,7 @@
   }
   const api = {
     version: VERSION, config, snapshot, marketState,
-    status: () => ({ running, connected: !!socket?.connected, armed, dryRun: !armed, ready, decisions, lastDecisionMs, lastRoundTripMs, nativeEnabled, busy: !!inFlight, retrying: nextRetryAt > 0, received, sent, dropped, warning }),
+    status: () => ({ running, connected: !!socket?.connected, armed, dryRun: !armed, ready, decisions, lastDecisionMs, lastRoundTripMs, nativeEnabled, busy: !!inFlight, retrying: nextRetryAt > 0, received, sent, dropped, warning, autoRestart, restartStatus }),
     records: () => records.map(entry => clean(entry)), download,
     clear() { records = []; dropped = 0; },
     subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); },
@@ -415,6 +701,21 @@
       return decide();
     },
     disconnectNative() { disarm(); nativeEnabled = false; nextRetryAt = 0; },
+    collectionStatus: () => ({
+      endedMatch, closedMatch, inLobby: lobbyIsActive(), pending: recordingQueue.length + Number(writingRecording),
+      error: recordingError, file: recordingFile
+    }),
+    async startCollectionGame(previousMatch = null) {
+      if (restartTask || armed) throw new Error("Collection requires an idle adapter in dry run.");
+      api.disconnectNative();
+      autoRestart = false;
+      recording = true;
+      return restartGame(previousMatch, { managed: true });
+    },
+    async finishCollectionGame(match) {
+      if (!match || restartTask || armed) throw new Error("Expected a completed collection game.");
+      await restartGame(match, { managed: true, createNext: false });
+    },
     decideNow: decide,
     resync,
     arm() {
@@ -426,9 +727,12 @@
     disarm, execute,
     stop() {
       disarm(); running = false; nativeEnabled = false; unbind();
-      window.removeEventListener("message", onNativeMessage);
-      for (const pending of requests.values()) { clearTimeout(pending.timer); pending.reject(new Error("Adapter stopped")); }
-      requests.clear(); clearInterval(pollTimer); clearInterval(renderTimer);
+      for (const [id, pending] of requests) {
+        if (id.startsWith(`${requestPrefix}-record-`)) continue;
+        requests.delete(id); clearTimeout(pending.timer); pending.reject(new Error("Adapter stopped"));
+      }
+      if (!writingRecording) window.removeEventListener("message", onNativeMessage);
+      clearInterval(pollTimer); clearInterval(renderTimer);
       subscribers.clear(); host.remove(); console.info("[figgieBot] Stopped; game connection left intact.");
     }
   };
@@ -454,11 +758,26 @@
       render();
     }
   };
+  el("record-game").onchange = () => {
+    recording = el("record-game").checked;
+    if (!recording) {
+      autoRestart = false;
+      restartTask = null;
+      restartStatus = "";
+    }
+    render();
+  };
+  el("auto-restart").onchange = () => {
+    autoRestart = el("auto-restart").checked && recording && !armed;
+    restartTask = null;
+    restartStatus = autoRestart ? "Waiting for a completed game" : "";
+    render();
+  };
   el("reconnect").onclick = () => { modeError = ""; void api.connectNative(); render(); };
   el("download").onclick = download;
   el("clear").onclick = api.clear;
   el("stop").onclick = api.stop;
   const pollTimer = setInterval(poll, 1000);
-  const renderTimer = setInterval(render, 250);
+  const renderTimer = setInterval(() => { maybeRestartGame(); render(); }, 250);
   poll(); render();
 })();

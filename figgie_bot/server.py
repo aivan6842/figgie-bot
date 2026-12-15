@@ -16,6 +16,7 @@ import time
 from urllib.parse import urlsplit
 
 from figgie_bot.models.market import MarketState
+from figgie_bot.recording import RecordingStore
 
 SUITS = ('spades', 'clubs', 'diamonds', 'hearts')
 KINDS = ('quote', 'cancel', 'take')
@@ -284,7 +285,10 @@ class PythonEngine:
 
 
 
-def handler_for(engine):
+def handler_for(engine, recording_store=None):
+    if recording_store is None:
+        recording_store = RecordingStore(pathlib.Path(__file__).resolve().parents[1] / 'data')
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -303,15 +307,19 @@ def handler_for(engine):
         def do_POST(self):
             # No CORS or preflight support: page scripts cannot send this custom header.
             origin = self.headers.get('Origin', '')
-            if self.path != '/decide' or self.headers.get('X-Figgie-Bridge') != '1' or (origin and not origin.startswith('chrome-extension://')):
+            if self.path not in ('/decide', '/record') or self.headers.get('X-Figgie-Bridge') != '1' or (origin and not origin.startswith('chrome-extension://')):
                 self.reply(403, {'error': 'Use the Figgie extension relay'})
                 return
             try:
                 size = int(self.headers.get('Content-Length', '0'))
-                if not 0 < size <= MAX_BODY:
-                    raise ValueError('Request body must be 1..65536 bytes')
+                limit = MAX_WORKER_BODY if self.path == '/record' else MAX_BODY
+                if not 0 < size <= limit:
+                    raise ValueError(f'Request body must be 1..{limit} bytes')
                 self.connection.settimeout(10)
                 request = json.loads(self.rfile.read(size))
+                if self.path == '/record':
+                    self.reply(200, recording_store.append(request))
+                    return
                 print(f"received market state v={request['version']}:\n{json.dumps(request['state'], indent=2)}", flush=True)
                 result = engine.decide(request['state'], request['clientId'], request['version'],
                                        wait_for_initialization=False)
