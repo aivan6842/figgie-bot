@@ -1,0 +1,394 @@
+{
+  "rows": 471218,
+  "actor_rounds": 3882,
+  "shards": 203,
+  "replicates": 64,
+  "seed": 422,
+  "metrics": {
+    "quote / bid / spades": {
+      "observed": 0.1317988701620057,
+      "observed_n": 471218,
+      "sample_mean": 0.13112342641834565,
+      "sample_interval_95": [
+        0.13015456752500965,
+        0.13186699149862696
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "quote / ask / spades": {
+      "observed": 0.09658586896086313,
+      "observed_n": 471218,
+      "sample_mean": 0.09618670392472274,
+      "sample_interval_95": [
+        0.09546144247460836,
+        0.09682402836903514
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "quote / bid / hearts": {
+      "observed": 0.13097334991447696,
+      "observed_n": 471218,
+      "sample_mean": 0.13072389663595196,
+      "sample_interval_95": [
+        0.12982473080400156,
+        0.13167127529084202
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "quote / ask / hearts": {
+      "observed": 0.09459316070268962,
+      "observed_n": 471218,
+      "sample_mean": 0.09470958107500138,
+      "sample_interval_95": [
+        0.09406049853783174,
+        0.09529278380707018
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "quote / bid / clubs": {
+      "observed": 0.12995471310518697,
+      "observed_n": 471218,
+      "sample_mean": 0.13125105444825963,
+      "sample_interval_95": [
+        0.13036588160893683,
+        0.13232437003679826
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "quote / ask / clubs": {
+      "observed": 0.09666014456154051,
+      "observed_n": 471218,
+      "sample_mean": 0.09590332924463836,
+      "sample_interval_95": [
+        0.09507027532904092,
+        0.0966493745994423
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "quote / bid / diamonds": {
+      "observed": 0.1318540463225089,
+      "observed_n": 471218,
+      "sample_mean": 0.13165933814073316,
+      "sample_interval_95": [
+        0.1309081996018828,
+        0.13248363814625078
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "quote / ask / diamonds": {
+      "observed": 0.09543990255041192,
+      "observed_n": 471218,
+      "sample_mean": 0.09506212490821658,
+      "sample_interval_95": [
+        0.09434035839038407,
+        0.09591006710269981
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take / bid / spades": {
+      "observed": 0.014420077331511105,
+      "observed_n": 471218,
+      "sample_mean": 0.014594426040601165,
+      "sample_interval_95": [
+        0.01430059972242147,
+        0.014872574901637882
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take / ask / spades": {
+      "observed": 0.008100284793874597,
+      "observed_n": 471218,
+      "sample_mean": 0.008485423678637066,
+      "sample_interval_95": [
+        0.008289316197598564,
+        0.008682340233182944
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take / bid / hearts": {
+      "observed": 0.014507085892304624,
+      "observed_n": 471218,
+      "sample_mean": 0.014579836190468107,
+      "sample_interval_95": [
+        0.014315507896557432,
+        0.014905362273936903
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take / ask / hearts": {
+      "observed": 0.00858838159832604,
+      "observed_n": 471218,
+      "sample_mean": 0.008950375675377426,
+      "sample_interval_95": [
+        0.008757676913870013,
+        0.009127622459243917
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take / bid / clubs": {
+      "observed": 0.014823287735188383,
+      "observed_n": 471218,
+      "sample_mean": 0.014911556328493393,
+      "sample_interval_95": [
+        0.014619931751333777,
+        0.015225861490859856
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take / ask / clubs": {
+      "observed": 0.008675390159119558,
+      "observed_n": 471218,
+      "sample_mean": 0.008949115642865935,
+      "sample_interval_95": [
+        0.008700909133352292,
+        0.00916375223357342
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take / bid / diamonds": {
+      "observed": 0.014683225173911013,
+      "observed_n": 471218,
+      "sample_mean": 0.01429785417789643,
+      "sample_interval_95": [
+        0.014032199533973659,
+        0.014629958957425226
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take / ask / diamonds": {
+      "observed": 0.008342211036080965,
+      "observed_n": 471218,
+      "sample_mean": 0.008611957469791051,
+      "sample_interval_95": [
+        0.008372504870357244,
+        0.008809351510341287
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "take share": {
+      "observed": 0.09213994372031628,
+      "observed_n": 471218,
+      "sample_mean": 0.09338054520413057,
+      "sample_interval_95": [
+        0.09266247257108175,
+        0.09411864572236205
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "spades share": {
+      "observed": 0.25090510124825455,
+      "observed_n": 471218,
+      "sample_mean": 0.2503899800623066,
+      "sample_interval_95": [
+        0.2492571378852251,
+        0.25152519640590976
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "hearts share": {
+      "observed": 0.24866197810779725,
+      "observed_n": 471218,
+      "sample_mean": 0.24896368957679885,
+      "sample_interval_95": [
+        0.24789937990484234,
+        0.2502330131701251
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "clubs share": {
+      "observed": 0.25011353556103544,
+      "observed_n": 471218,
+      "sample_mean": 0.2510150556642573,
+      "sample_interval_95": [
+        0.2496264467825932,
+        0.25222932910033147
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "diamonds share": {
+      "observed": 0.2503193850829128,
+      "observed_n": 471218,
+      "sample_mean": 0.2496312746966372,
+      "sample_interval_95": [
+        0.24832805622875187,
+        0.2506370193838096
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 471218.0
+    },
+    "ask slot share given quote": {
+      "observed": 0.4221785881252922,
+      "observed_n": 427800,
+      "sample_mean": 0.42119295454067435,
+      "sample_interval_95": [
+        0.42006156831737934,
+        0.4223585280640673
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 427215.40625
+    },
+    "ask slot share given take": {
+      "observed": 0.36581602100511307,
+      "observed_n": 43418,
+      "sample_mean": 0.3747745999817248,
+      "sample_interval_95": [
+        0.3713915246437667,
+        0.3783239672908115
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 44002.59375
+    },
+    "lag 1: same suit": {
+      "observed": 0.22782323638666827,
+      "observed_n": 467336,
+      "sample_mean": 0.2877677276092576,
+      "sample_interval_95": [
+        0.2865980258315216,
+        0.28889899344368936
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 467336.0,
+      "anchored_expected": 0.22717470844782237,
+      "anchored_expected_n": 467336.0
+    },
+    "lag 1: same slot": {
+      "observed": 0.12057063868394474,
+      "observed_n": 467336,
+      "sample_mean": 0.1769406139265967,
+      "sample_interval_95": [
+        0.17575138658267284,
+        0.17814891213174247
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 467336.0,
+      "anchored_expected": 0.11965200990646771,
+      "anchored_expected_n": 467336.0
+    },
+    "lag 1: same label": {
+      "observed": 0.10757356591403187,
+      "observed_n": 467336,
+      "sample_mean": 0.1656076610297516,
+      "sample_interval_95": [
+        0.1644079955321225,
+        0.1667817159388534
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 467336.0,
+      "anchored_expected": 0.10667634130503477,
+      "anchored_expected_n": 467336.0
+    },
+    "lag 1: same slot given both quote": {
+      "observed": 0.13056137290640651,
+      "observed_n": 382954,
+      "sample_mean": 0.18833115784065996,
+      "sample_interval_95": [
+        0.18698545014518736,
+        0.18968499979308034
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 387410.0625,
+      "anchored_expected": 0.12962150428100774,
+      "anchored_expected_n": 382385.25945988775
+    },
+    "lag 1: same slot given both take": {
+      "observed": 0.13625062158130283,
+      "observed_n": 2011,
+      "sample_mean": 0.5927381942596247,
+      "sample_interval_95": [
+        0.5826631511161472,
+        0.6026720890651027
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 7478.78125,
+      "anchored_expected": 0.1429693935370089,
+      "anchored_expected_n": 2016.8099403801716
+    },
+    "lag 4: same suit": {
+      "observed": 0.2569466084399482,
+      "observed_n": 455690,
+      "sample_mean": 0.264961548695385,
+      "sample_interval_95": [
+        0.26380927823739825,
+        0.26622846672079703
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 455690.0,
+      "anchored_expected": 0.2566599481505294,
+      "anchored_expected_n": 455690.0
+    },
+    "lag 4: same slot": {
+      "observed": 0.14557045359784063,
+      "observed_n": 455690,
+      "sample_mean": 0.1525215195637385,
+      "sample_interval_95": [
+        0.15138070837630846,
+        0.15352723342623276
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 455690.0,
+      "anchored_expected": 0.14496123035341882,
+      "anchored_expected_n": 455690.0
+    },
+    "lag 4: same label": {
+      "observed": 0.12461980732515526,
+      "observed_n": 455690,
+      "sample_mean": 0.134262533191424,
+      "sample_interval_95": [
+        0.13338256270710352,
+        0.13523239482981853
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 455690.0,
+      "anchored_expected": 0.12404941816148184,
+      "anchored_expected_n": 455690.0
+    },
+    "lag 4: same slot given both quote": {
+      "observed": 0.14945956515146275,
+      "observed_n": 375901,
+      "sample_mean": 0.1592370512161573,
+      "sample_interval_95": [
+        0.15814741677496416,
+        0.1604153513146849
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 375317.53125,
+      "anchored_expected": 0.14907836097358187,
+      "anchored_expected_n": 375408.5766807335
+    },
+    "lag 4: same slot given both take": {
+      "observed": 0.14285714285714285,
+      "observed_n": 4242,
+      "sample_mean": 0.3066245234816647,
+      "sample_interval_95": [
+        0.2940279240476964,
+        0.3200239578430715
+      ],
+      "sample_replicates_with_support": 64,
+      "sample_mean_n": 4623.46875,
+      "anchored_expected": 0.13087691455893125,
+      "anchored_expected_n": 4300.101793454519
+    }
+  },
+  "checkpoint": "imitation-learning/experiments/neural_wide_policy.pt",
+  "data": "augmented_data/validation"
+}

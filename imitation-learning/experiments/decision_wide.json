@@ -1,0 +1,269 @@
+{
+  "take_probability_threshold": {
+    "value": 0.22,
+    "tuning": {
+      "macro_f1": 0.28916973026852527,
+      "take_class_macro_f1": 0.316896450942799,
+      "quote_class_macro_f1": 0.2614430095942516,
+      "joint_accuracy": 0.28067749005255654,
+      "take_precision": 0.35834648331830476,
+      "take_recall": 0.5850124206458736,
+      "predicted_take_rate": 0.1510224056854693
+    },
+    "assessment": {
+      "macro_f1": 0.28937340921839017,
+      "take_class_macro_f1": 0.3203549433609286,
+      "quote_class_macro_f1": 0.25839187507585176,
+      "joint_accuracy": 0.2782591763216824,
+      "take_precision": 0.35640293409485413,
+      "take_recall": 0.5871771217712177,
+      "predicted_take_rate": 0.15119818145644343
+    }
+  },
+  "take_logit_offset": {
+    "value": 0.5,
+    "tuning": {
+      "macro_f1": 0.28975371757058505,
+      "take_class_macro_f1": 0.3142686038573739,
+      "quote_class_macro_f1": 0.2652388312837962,
+      "joint_accuracy": 0.284269208672894,
+      "take_precision": 0.3227312593509777,
+      "take_recall": 0.5755359278682491,
+      "predicted_take_rate": 0.1649722322701449
+    },
+    "assessment": {
+      "macro_f1": 0.2884150971792141,
+      "take_class_macro_f1": 0.31530550085126285,
+      "quote_class_macro_f1": 0.2615246935071653,
+      "joint_accuracy": 0.2809979977395199,
+      "take_precision": 0.31818648593140275,
+      "take_recall": 0.5716789667896679,
+      "predicted_take_rate": 0.16488805543679333
+    }
+  },
+  "tuning": {
+    "games": 647,
+    "rows": 234985,
+    "take_rows": 21738,
+    "actual_take_rate": 0.09250803242760176,
+    "expected_sampled_take_rate": 0.09361895693198742,
+    "joint_nll": 1.6996464306299344,
+    "take_brier": 0.06561117378164186,
+    "take_ece_10": 0.0018344749360831353,
+    "take_reliability": [
+      {
+        "bin_lower": 0.0,
+        "rows": 158941,
+        "mean_predicted": 0.01768067508767575,
+        "observed": 0.017390100729201403
+      },
+      {
+        "bin_lower": 0.1,
+        "rows": 35816,
+        "mean_predicted": 0.14511426634231975,
+        "observed": 0.1468058968058968
+      },
+      {
+        "bin_lower": 0.2,
+        "rows": 19197,
+        "mean_predicted": 0.2451203671191989,
+        "observed": 0.24639266552065428
+      },
+      {
+        "bin_lower": 0.3,
+        "rows": 10286,
+        "mean_predicted": 0.3448168142642025,
+        "observed": 0.3360878864475987
+      },
+      {
+        "bin_lower": 0.4,
+        "rows": 5363,
+        "mean_predicted": 0.44463773853361394,
+        "observed": 0.42737273913854185
+      },
+      {
+        "bin_lower": 0.5,
+        "rows": 2812,
+        "mean_predicted": 0.5448473067490508,
+        "observed": 0.5206258890469416
+      },
+      {
+        "bin_lower": 0.6,
+        "rows": 1480,
+        "mean_predicted": 0.6430643771951263,
+        "observed": 0.6202702702702703
+      },
+      {
+        "bin_lower": 0.7,
+        "rows": 663,
+        "mean_predicted": 0.7434441571321962,
+        "observed": 0.7390648567119156
+      },
+      {
+        "bin_lower": 0.8,
+        "rows": 269,
+        "mean_predicted": 0.8440954199954036,
+        "observed": 0.8104089219330854
+      },
+      {
+        "bin_lower": 0.9,
+        "rows": 158,
+        "mean_predicted": 0.953728939159007,
+        "observed": 0.930379746835443
+      }
+    ],
+    "argmax": {
+      "macro_f1": 0.26781956703109777,
+      "take_class_macro_f1": 0.25580625124695544,
+      "quote_class_macro_f1": 0.2798328828152401,
+      "joint_accuracy": 0.28903121475838883,
+      "take_precision": 0.4205472244146277,
+      "take_recall": 0.29413929524335264,
+      "predicted_take_rate": 0.06470200225546312
+    }
+  },
+  "assessment": {
+    "games": 647,
+    "rows": 236233,
+    "take_rows": 21680,
+    "actual_take_rate": 0.09177379959616142,
+    "expected_sampled_take_rate": 0.093197641758851,
+    "joint_nll": 1.6999739699523018,
+    "take_brier": 0.0651730850557545,
+    "take_ece_10": 0.001441218040569603,
+    "take_reliability": [
+      {
+        "bin_lower": 0.0,
+        "rows": 160003,
+        "mean_predicted": 0.01750194430397865,
+        "observed": 0.017437173053005257
+      },
+      {
+        "bin_lower": 0.1,
+        "rows": 35727,
+        "mean_predicted": 0.14547739946023375,
+        "observed": 0.14482044392196378
+      },
+      {
+        "bin_lower": 0.2,
+        "rows": 19358,
+        "mean_predicted": 0.24527715726792412,
+        "observed": 0.23824775286703173
+      },
+      {
+        "bin_lower": 0.3,
+        "rows": 10354,
+        "mean_predicted": 0.3443942641731807,
+        "observed": 0.3383233532934132
+      },
+      {
+        "bin_lower": 0.4,
+        "rows": 5580,
+        "mean_predicted": 0.4444055293997129,
+        "observed": 0.44193548387096776
+      },
+      {
+        "bin_lower": 0.5,
+        "rows": 2849,
+        "mean_predicted": 0.5444403591596189,
+        "observed": 0.5254475254475255
+      },
+      {
+        "bin_lower": 0.6,
+        "rows": 1356,
+        "mean_predicted": 0.6443600747349691,
+        "observed": 0.6261061946902655
+      },
+      {
+        "bin_lower": 0.7,
+        "rows": 630,
+        "mean_predicted": 0.7438251796222869,
+        "observed": 0.7238095238095238
+      },
+      {
+        "bin_lower": 0.8,
+        "rows": 251,
+        "mean_predicted": 0.8444128371329896,
+        "observed": 0.852589641434263
+      },
+      {
+        "bin_lower": 0.9,
+        "rows": 125,
+        "mean_predicted": 0.9550980405807495,
+        "observed": 0.952
+      }
+    ],
+    "argmax": {
+      "macro_f1": 0.269576245064287,
+      "take_class_macro_f1": 0.26182937293760833,
+      "quote_class_macro_f1": 0.2773231171909657,
+      "joint_accuracy": 0.28706827581243943,
+      "take_precision": 0.42158359328333445,
+      "take_recall": 0.29298892988929887,
+      "predicted_take_rate": 0.0637802508540297
+    }
+  },
+  "checkpoint": "imitation-learning/experiments/neural_wide_policy.pt",
+  "checkpoint_sha256": "9cd7c0cc51ea2a0ac64d41bb5681de1c0f593b4db934717060dfe21b1fa9b64d",
+  "search": {
+    "objective": "joint 16-class macro F1 on the tuning games",
+    "take_probability_thresholds": [
+      0.02,
+      0.04,
+      0.06,
+      0.08,
+      0.1,
+      0.12,
+      0.14,
+      0.16,
+      0.18,
+      0.2,
+      0.22,
+      0.24,
+      0.26,
+      0.28,
+      0.3,
+      0.32,
+      0.34,
+      0.36,
+      0.38,
+      0.4,
+      0.42,
+      0.44,
+      0.46,
+      0.48,
+      0.5
+    ],
+    "take_logit_offsets": [
+      -0.5,
+      -0.375,
+      -0.25,
+      -0.125,
+      0.0,
+      0.125,
+      0.25,
+      0.375,
+      0.5,
+      0.625,
+      0.75,
+      0.875,
+      1.0,
+      1.125,
+      1.25,
+      1.375,
+      1.5,
+      1.625,
+      1.75,
+      1.875,
+      2.0,
+      2.125,
+      2.25,
+      2.375,
+      2.5,
+      2.625,
+      2.75,
+      2.875,
+      3.0
+    ]
+  }
+}
