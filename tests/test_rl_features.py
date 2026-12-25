@@ -6,9 +6,9 @@ from unittest import TestCase
 import numpy as np
 import pyarrow as pa
 
-from strategy_rl.environment import TradingEnvironment
-from strategy_rl.features import encode, neural_experiment
-from strategy_rl.observation import Event
+from imitation_learning.strategy_rl.environment import TradingEnvironment
+from imitation_learning.strategy_rl.features import encode, neural_experiment
+from imitation_learning.strategy_rl.observation import Event
 
 
 def reference_table(observation, history, *, transfers_as_takes=False):

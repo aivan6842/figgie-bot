@@ -1,8 +1,8 @@
 from unittest import TestCase
 
-from strategy_rl.environment import REWARD_MODES, TradingEnvironment
-from strategy_rl.evaluate import price_action
-from strategy_rl.train import advance
+from imitation_learning.strategy_rl.environment import REWARD_MODES, TradingEnvironment
+from imitation_learning.strategy_rl.evaluate import price_action
+from imitation_learning.strategy_rl.train import advance
 
 
 class RewardTests(TestCase):

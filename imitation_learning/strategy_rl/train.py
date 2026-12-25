@@ -12,26 +12,13 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 import torch
 from torch import nn
-from torch.distributions import Categorical
 
+from strategies.profit_policy import ActorCritic
+
+from ..paths import STRATEGY_ARTIFACTS
 from .client import DEFAULT_URL, OpponentClient
 from .environment import REWARD_MODES, Order, TradingEnvironment
 from .observation import SLOTS
-
-
-class ActorCritic(nn.Module):
-    def __init__(self, input_size, action_count):
-        super().__init__()
-        self.body = nn.Sequential(
-            nn.Linear(input_size, 128), nn.Tanh(), nn.Linear(128, 128), nn.Tanh()
-        )
-        self.actor = nn.Linear(128, action_count)
-        self.critic = nn.Linear(128, 1)
-
-    def forward(self, features, legal):
-        hidden = self.body(features)
-        logits = self.actor(hidden).masked_fill(~legal, -torch.inf)
-        return Categorical(logits=logits), self.critic(hidden).squeeze(-1)
 
 
 def opponent_order(client, configuration, observation, rng):
@@ -263,7 +250,7 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--torch-threads", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--checkpoint", type=Path, default=Path("ppo-policy.pt"))
+    parser.add_argument("--checkpoint", type=Path, default=STRATEGY_ARTIFACTS / "ppo-policy.pt")
     parser.add_argument("--save-every", type=int, default=10)
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--plot-path", type=Path, help="PNG path, default: <checkpoint-stem>-training.png")

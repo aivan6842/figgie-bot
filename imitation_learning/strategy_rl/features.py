@@ -2,12 +2,10 @@
 
 import importlib.util
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-EXPERIMENTS = REPO_ROOT / "imitation-learning" / "experiments"
+from ..paths import EXPERIMENTS
 
 
 @lru_cache(maxsize=1)

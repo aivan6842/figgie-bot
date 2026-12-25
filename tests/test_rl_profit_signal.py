@@ -3,9 +3,9 @@ from unittest import TestCase
 
 import numpy as np
 
-from strategy_rl.environment import TradingEnvironment
-from strategy_rl.observation import PASS
-from strategy_rl.profit_signal import action_profit_deltas
+from imitation_learning.strategy_rl.environment import TradingEnvironment
+from imitation_learning.strategy_rl.observation import PASS
+from imitation_learning.strategy_rl.profit_signal import action_profit_deltas
 
 
 class ProfitSignalTests(TestCase):

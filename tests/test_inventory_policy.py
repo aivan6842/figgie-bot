@@ -1,8 +1,8 @@
 from dataclasses import replace
 from unittest import TestCase
 
-from strategy_rl.inventory_policy import inventory_action
-from strategy_rl.observation import PASS, Observation
+from strategies.inventory_policy import inventory_action
+from imitation_learning.strategy_rl.observation import PASS, Observation
 
 
 class InventoryPolicyTests(TestCase):

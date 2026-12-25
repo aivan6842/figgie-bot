@@ -51,7 +51,7 @@ Run from the repository root. The experiments used the host RTX 3070 with two Py
 ```bash
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 runner=.venv/bin/python
-experiment=imitation-learning/experiments/neural.py
+experiment=imitation_learning/experiments/neural.py
 $runner "$experiment" --audit
 $runner "$experiment" --audit --spread-mask
 opts="--device cuda --threads 2 --batch-size 1024 --shard-window 4"
@@ -61,10 +61,10 @@ $runner "$experiment" $opts --epochs 2 --spread-mask
 $runner "$experiment" $opts --epochs 2 --spread-mask --paired --relative-prices
 $runner "$experiment" $opts --epochs 5 --spread-mask --paired --relative-prices --history --latency
 $runner "$experiment" $opts --epochs 16 --cosine-lr --spread-mask --paired --relative-prices \
-  --history --cache-features --latency --checkpoint imitation-learning/experiments/neural_policy.pt
+  --history --cache-features --latency --checkpoint imitation_learning/artifacts/behavior_cloning/neural_policy.pt
 $runner "$experiment" $opts --epochs 16 --width 96 --cosine-lr --spread-mask --paired \
   --relative-prices --detailed-history --cache-features --latency \
-  --checkpoint imitation-learning/experiments/neural_wide_policy.pt
+  --checkpoint imitation_learning/artifacts/behavior_cloning/neural_wide_policy.pt
 $runner "$experiment" $opts --epochs 16 --width 96 --cosine-lr --spread-mask --paired \
   --relative-prices --history --cache-features --latency \
   --checkpoint /tmp/neural_wide_basic_policy.pt

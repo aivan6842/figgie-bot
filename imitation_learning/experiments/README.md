@@ -1,6 +1,6 @@
 # Figgie behavior cloning experiments
 
-The width-96 neural policy with detailed history had the lowest joint validation NLL among the models and ensembles tested, at 1.69981, with hard argmax macro F1 .26865. It sampled an expected 9.34% takes on validation, close to the recorded 9.21%, and scored a prepared single decision in 93.65 μs median on one CPU thread. The 50/50 tree quote blend with this policy improved hard macro F1 to .27543 in the paired evaluation and increased NLL to 1.70082 while requiring both scorers. The deterministic take-rule diagnostic improved F1 at the cost of a higher take rate. [Selected neural checkpoint](neural_wide_policy.pt)
+The width-96 neural policy with detailed history had the lowest joint validation NLL among the models and ensembles tested, at 1.69981, with hard argmax macro F1 .26865. It sampled an expected 9.34% takes on validation, close to the recorded 9.21%, and scored a prepared single decision in 93.65 μs median on one CPU thread. The 50/50 tree quote blend with this policy improved hard macro F1 to .27543 in the paired evaluation and increased NLL to 1.70082 while requiring both scorers. The deterministic take-rule diagnostic improved F1 at the cost of a higher take rate. [Selected neural checkpoint](../artifacts/behavior_cloning/neural_wide_policy.pt)
 
 | Probability comparison | Joint NLL | Joint macro F1 | Median/p95 CPU scorer |
 | --- | ---: | ---: | ---: |
@@ -14,7 +14,7 @@ The width-96 neural policy with detailed history had the lowest joint validation
 
 CPU measurements time single-row scoring from precomputed features on one thread. The cost of maintaining or computing history and converting simulated state into model inputs is outside these timings. The models predict type and slot for recorded action rows. A simulator still needs action timing, quote price generation, live-state legality and closed-loop validation. Validation scores guide the experiment choices. Test and simulator performance remain unmeasured.
 
-The main entry points are the [neural trainer and checkpoint loader](neural.py), [tree trainer and prediction exporter](trees.py), [quote frequency baseline](quote_baseline.py), [deterministic decision analysis](decision_thresholds.py) and [hybrid probability analysis](decision_hybrid.py). The [width-48 checkpoint](neural_policy.pt) and [recent-history tree model bundle](trees_recent_model.pkl) also reproduce the paired comparisons.
+The main entry points are the [neural trainer and checkpoint loader](neural.py), [tree trainer and prediction exporter](trees.py), [quote frequency baseline](quote_baseline.py), [deterministic decision analysis](decision_thresholds.py) and [hybrid probability analysis](decision_hybrid.py). The [width-48 checkpoint](../artifacts/behavior_cloning/neural_policy.pt) and [recent-history tree model bundle](../artifacts/behavior_cloning/trees_recent_model.pkl) also reproduce the paired comparisons.
 
 ## Evaluation
 
@@ -42,14 +42,14 @@ Build features from the decision-time state and strictly earlier events in the s
 | Transformer, full training, best saved macro F1 | 11,623,328 | 4 | 1.7376 | .2623 | 1.6261 | .2990 | .4749 | .7696 | .4036 |
 | Transformer, full training, lowest saved joint NLL | 11,623,328 | 5 | 1.7327 | .2507 | 1.6218 | .3001 | .4697 | .7741 | .4058 |
 
-Sources are the saved [learning curve rows](../../transformer_learning_curve/best_epochs.csv), [all learning curve epochs](../../transformer_learning_curve/epochs.csv) and [Transformer notebook](../transformer.ipynb). The 1,000/2,000-round rows were selected by quote NLL. Best macro F1 at 1,000 rounds was .2554 at epoch 5. The full-data notebook has five saved epochs and was configured for ten, at batch size 5,000. The learning curves used batch size 1,024. The notebook has 693,237 parameters, a 3-layer Transformer over 16 earlier book snapshots, 8 earlier fills and the current state, and a conditional quote price head. The saved single-legal-take rate is about 6.64%. The older [MLP](../MLP.ipynb) and [GBDT](../GBDT.ipynb) use `formatted_data` and their own splits. Their saved macro F1 values are .2176 and .24 respectively. The MLP reports NLL 1.8956. These historical benchmarks use different data from the fixed augmented validation split.
+The [Transformer notebook](transformer.ipynb) contains the saved full-data run. The historical subset results are recorded above. The 1,000/2,000-round rows were selected by quote NLL. Best macro F1 at 1,000 rounds was .2554 at epoch 5. The full-data notebook has five saved epochs and was configured for ten, at batch size 5,000. The learning curves used batch size 1,024. The notebook has 693,237 parameters, a 3-layer Transformer over 16 earlier book snapshots, 8 earlier fills and the current state, and a conditional quote price head. The saved single-legal-take rate is about 6.64%. The older [MLP](MLP.ipynb) and [GBDT](GBDT.ipynb) use `formatted_data` and their own splits. Their saved macro F1 values are .2176 and .24 respectively. The MLP reports NLL 1.8956. These historical benchmarks use different data from the fixed augmented validation split.
 
 The original learning curve invocation is recorded below for provenance. It executes the notebook's split cell, which materializes test rows as well as training and validation. Use the new train/validation-only entry points for model selection.
 
 ```bash
-.venv/bin/python imitation-learning/transformer_learning_curve.py \
+.venv/bin/python imitation_learning/experiments/transformer_learning_curve.py \
   --rounds 1000 2000 --epochs 6 --batch-size 1024 \
-  --output transformer_learning_curve_reproduction
+  --output imitation_learning/artifacts/behavior_cloning/transformer_learning_curve_reproduction
 ```
 
 ## Initial resource snapshot
@@ -71,7 +71,7 @@ Accuracy uses the first argmax in the script's slot order, including for uniform
 
 ```bash
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
-  imitation-learning/experiments/quote_baseline.py --data-dir augmented_data
+  imitation_learning/experiments/quote_baseline.py --data-dir augmented_data
 ```
 
 ## Suit-shared tree experiments
@@ -94,17 +94,17 @@ The trees use a take gate and conditional candidate scorers with shared suit fea
 | Recent history, expanded quote training, resource mask | 400,128 | 1,000,376 | 1.74611 | .23837 | 1.61975 | .30884 | .48347 | .76765 | .33892 |
 | Recent history, expanded quote training, resource and spread mask | 400,128 | 1,000,376 | 1.74610 | .23836 | 1.61974 | .30884 | .48347 | .76765 | .33906 |
 
-Quote masks were applied after fitting. The resource mask requires cash for a bid and inventory for an ask. The tree spread mask additionally requires room to improve when both resting sides exist. All validation targets received nonzero probability. Three validation rows had no remaining quote slot under the combined mask, and the model assigned their mass to take. The scaled run took 39.64 seconds in the runner, including preparation and validation. The serialized bundle was 1.10 MB. On one CPU thread, median single-decision scoring was 2.34 ms and p95 was 2.87 ms over 256 decisions with precomputed features. The table reports source rows before constructing binary candidate examples. [Detailed tree notes](trees_results.md) · [Scaled tree metrics](trees_history_scaled.json)
+Quote masks were applied after fitting. The resource mask requires cash for a bid and inventory for an ask. The tree spread mask additionally requires room to improve when both resting sides exist. All validation targets received nonzero probability. Three validation rows had no remaining quote slot under the combined mask, and the model assigned their mass to take. The scaled run took 39.64 seconds in the runner, including preparation and validation. The serialized bundle was 1.10 MB. On one CPU thread, median single-decision scoring was 2.34 ms and p95 was 2.87 ms over 256 decisions with precomputed features. The table reports source rows before constructing binary candidate examples. [Detailed tree notes](../artifacts/behavior_cloning/trees_results.md) · [Scaled tree metrics](../artifacts/behavior_cloning/trees_history_scaled.json)
 
-The recent-history tree used 170 iterations and up to 47 leaves per tree, with recent counts and prices added to the history features. It completed in 88.10 seconds, peaked at 3.78 GiB RSS, and serialized to 2.76 MB. Precomputed-feature CPU median and p95 scoring were 3.39 ms and 3.49 ms. [Recent-history metrics](trees_recent.json)
+The recent-history tree used 170 iterations and up to 47 leaves per tree, with recent counts and prices added to the history features. It completed in 88.10 seconds, peaked at 3.78 GiB RSS, and serialized to 2.76 MB. Precomputed-feature CPU median and p95 scoring were 3.39 ms and 3.49 ms. [Recent-history metrics](../artifacts/behavior_cloning/trees_recent.json)
 
 ```bash
-.venv/bin/python imitation-learning/experiments/trees.py --mode history \
+.venv/bin/python imitation_learning/experiments/trees.py --mode history \
   --train-rows 160000 --gate-take-train-rows 1000000 --iterations 100 \
-  --threads 3 --compare-quote-masks --output imitation-learning/experiments/trees_history_scaled.json
-.venv/bin/python imitation-learning/experiments/trees.py --mode recent \
+  --threads 3 --compare-quote-masks --output imitation_learning/artifacts/behavior_cloning/trees_history_scaled.json
+.venv/bin/python imitation_learning/experiments/trees.py --mode recent \
   --train-rows 400000 --gate-take-train-rows 1000000 --iterations 170 --leaves 47 \
-  --threads 4 --compare-quote-masks --output imitation-learning/experiments/trees_recent.json
+  --threads 4 --compare-quote-masks --output imitation_learning/artifacts/behavior_cloning/trees_recent.json
 ```
 
 ## Shared-suit neural policy
@@ -126,11 +126,11 @@ The shared neural scorer evaluates each suit using its own features, the same-co
 | Width 96, detailed history, 16-epoch cosine schedule, best NLL | 16 | 1.69981 | .26865 | 1.59383 | .31110 | .44483 | .78117 | .42370 |
 | Width 96, basic history control, 16-epoch cosine schedule, best NLL | 16 | 1.73238 | .26192 | 1.62694 | .30032 | .45436 | .77696 | .41816 |
 
-The tree spread mask removes both quote slots when a two-sided book has no interior price. The neural spread mask additionally excludes asks when the resting ask is one chip. The five-epoch history run took 104.76 seconds on the RTX 3070. Its CPU single-decision scoring with precomputed features took 80.0 μs median and 89.5 μs p95 across 2,048 measurements on one thread. [Detailed neural notes and commands](neural_results.md)
+The tree spread mask removes both quote slots when a two-sided book has no interior price. The neural spread mask additionally excludes asks when the resting ask is one chip. The five-epoch history run took 104.76 seconds on the RTX 3070. Its CPU single-decision scoring with precomputed features took 80.0 μs median and 89.5 μs p95 across 2,048 measurements on one thread. [Detailed neural notes and commands](../artifacts/behavior_cloning/neural_results.md)
 
-The selected width-96 detailed-history checkpoint scored 93.65 μs median and 104.08 μs p95 with precomputed features. [Selected neural checkpoint](neural_wide_policy.pt)
+The selected width-96 detailed-history checkpoint scored 93.65 μs median and 104.08 μs p95 with precomputed features. [Selected neural checkpoint](../artifacts/behavior_cloning/neural_wide_policy.pt)
 
-The matched width-96 basic-history control used the same original training actions, optimizer settings, masks, seed, epoch count and cosine schedule. Detailed history lowered validation NLL by .03257 versus this control. The basic-history run took 80.55 seconds and peaked at 4,627,364 KiB RSS. The detailed-history run took 87.86 seconds and peaked at 5,542,848 KiB RSS. [Neural ablations and control reproduction](neural_results.md)
+The matched width-96 basic-history control used the same original training actions, optimizer settings, masks, seed, epoch count and cosine schedule. Detailed history lowered validation NLL by .03257 versus this control. The basic-history run took 80.55 seconds and peaked at 4,627,364 KiB RSS. The detailed-history run took 87.86 seconds and peaked at 5,542,848 KiB RSS. [Neural ablations and control reproduction](../artifacts/behavior_cloning/neural_results.md)
 
 ## Deterministic action diagnostics
 
@@ -144,7 +144,7 @@ The checkpoint is selected on full validation, so these are diagnostics for deci
 | Take probability at least .22 | .27135 | .35485 | .53598 | 13.86% |
 | Take logit offset +.50 | .27359 | .32221 | .51693 | 14.72% |
 
-The assessment half had 9.18% observed takes and an expected sampled take rate of 8.97%. Take Brier score was .06664 and 10-bin take ECE was 0.25 percentage points. The per-bin reliability data and checkpoint digest are in the [five-epoch decision results](decision_five_epochs.json).
+The assessment half had 9.18% observed takes and an expected sampled take rate of 8.97%. Take Brier score was .06664 and 10-bin take ECE was 0.25 percentage points. The per-bin reliability data and checkpoint digest are in the [five-epoch decision results](../artifacts/behavior_cloning/decision_five_epochs.json).
 
 | Sixteen-epoch checkpoint, assessment half | Joint macro F1 | Take precision | Take recall | Predicted take rate |
 | --- | ---: | ---: | ---: | ---: |
@@ -152,7 +152,7 @@ The assessment half had 9.18% observed takes and an expected sampled take rate o
 | Take probability at least .22 | .27665 | .35168 | .57731 | 15.06% |
 | Take logit offset +.50 | .27761 | .31596 | .57389 | 16.67% |
 
-The 16-epoch checkpoint assigned an expected sampled take rate of 9.39% on the same assessment games. Take Brier score was .06574 and take ECE was 0.22 percentage points. [Sixteen-epoch decision results](decision_sixteen_epochs.json)
+The 16-epoch checkpoint assigned an expected sampled take rate of 9.39% on the same assessment games. Take Brier score was .06574 and take ECE was 0.22 percentage points. [Sixteen-epoch decision results](../artifacts/behavior_cloning/decision_sixteen_epochs.json)
 
 | Width-96 detailed-history checkpoint, assessment half | Joint macro F1 | Take precision | Take recall | Predicted take rate |
 | --- | ---: | ---: | ---: | ---: |
@@ -160,25 +160,25 @@ The 16-epoch checkpoint assigned an expected sampled take rate of 9.39% on the s
 | Take probability at least .22 | .28937 | .35640 | .58718 | 15.12% |
 | Take logit offset +.50 | .28842 | .31819 | .57168 | 16.49% |
 
-For the width-96 checkpoint, the expected sampled take rate was 9.32% against 9.18% observed. Take Brier score was .06517 and take ECE was 0.14 percentage points. The .22 threshold and +.50 offset maximize the tuning objective on their respective grids. Their assessment F1 gains accompany take rates about six to seven percentage points above the recordings. [Width-96 decision results](decision_wide.json)
+For the width-96 checkpoint, the expected sampled take rate was 9.32% against 9.18% observed. Take Brier score was .06517 and take ECE was 0.14 percentage points. The .22 threshold and +.50 offset maximize the tuning objective on their respective grids. Their assessment F1 gains accompany take rates about six to seven percentage points above the recordings. [Width-96 decision results](../artifacts/behavior_cloning/decision_wide.json)
 
 ```bash
-.venv/bin/python imitation-learning/experiments/neural.py --device cuda --threads 2 \
+.venv/bin/python imitation_learning/experiments/neural.py --device cuda --threads 2 \
   --batch-size 1024 --shard-window 4 --epochs 5 --history --relative-prices \
   --paired --spread-mask --latency --checkpoint /tmp/neural_figgie_policy.pt
-.venv/bin/python imitation-learning/experiments/neural.py --device cuda --threads 2 \
+.venv/bin/python imitation_learning/experiments/neural.py --device cuda --threads 2 \
   --batch-size 1024 --shard-window 4 --epochs 16 --history --relative-prices \
   --paired --spread-mask --cache-features --cosine-lr --latency \
-  --checkpoint imitation-learning/experiments/neural_policy.pt
+  --checkpoint imitation_learning/artifacts/behavior_cloning/neural_policy.pt
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
-  imitation-learning/experiments/decision_thresholds.py /tmp/neural_figgie_policy.pt \
-  --output imitation-learning/experiments/decision_five_epochs.json
+  imitation_learning/experiments/decision_thresholds.py /tmp/neural_figgie_policy.pt \
+  --output imitation_learning/artifacts/behavior_cloning/decision_five_epochs.json
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
-  imitation-learning/experiments/decision_thresholds.py imitation-learning/experiments/neural_policy.pt \
-  --output imitation-learning/experiments/decision_sixteen_epochs.json
+  imitation_learning/experiments/decision_thresholds.py imitation_learning/artifacts/behavior_cloning/neural_policy.pt \
+  --output imitation_learning/artifacts/behavior_cloning/decision_sixteen_epochs.json
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
-  imitation-learning/experiments/decision_thresholds.py imitation-learning/experiments/neural_wide_policy.pt \
-  --output imitation-learning/experiments/decision_wide.json
+  imitation_learning/experiments/decision_thresholds.py imitation_learning/artifacts/behavior_cloning/neural_wide_policy.pt \
+  --output imitation_learning/artifacts/behavior_cloning/decision_wide.json
 ```
 
 ## Tree and neural quote ensemble
@@ -192,7 +192,7 @@ The 16-epoch neural policy and recent-history tree export were joined on the ori
 | Tree replacement projected onto neural mask | 1.727103 | .26857 | 1.619573 | .30884 |
 | Equal blend with projected tree | 1.723745 | .27018 | 1.615875 | .31174 |
 
-The four variants reproduced the same take conditional NLL of .461375, take conditional accuracy of .77396, take AP of .41585 and expected sampled take rate of 9.42%, versus an observed 9.21%. Unprojected replacement assigned quote probability outside the neural support on 7,822 validation rows. Projection eliminated those assignments and needed no fallback on rows with neural quote mass. With the 50/50 blend, hard argmax assigns takes to 6.83% of rows. The ensemble requires tree scoring in addition to the neural scorer. The measured ~3.4 ms median tree scoring and ~80 μs median neural scoring used precomputed features. The ensemble's end-to-end latency has yet to be measured. [Paired validation metrics](decision_hybrid_sixteen_epochs.json) · [Tree export settings and verification](trees_results.md)
+The four variants reproduced the same take conditional NLL of .461375, take conditional accuracy of .77396, take AP of .41585 and expected sampled take rate of 9.42%, versus an observed 9.21%. Unprojected replacement assigned quote probability outside the neural support on 7,822 validation rows. Projection eliminated those assignments and needed no fallback on rows with neural quote mass. With the 50/50 blend, hard argmax assigns takes to 6.83% of rows. The ensemble requires tree scoring in addition to the neural scorer. The measured ~3.4 ms median tree scoring and ~80 μs median neural scoring used precomputed features. The ensemble's end-to-end latency has yet to be measured. [Paired validation metrics](../artifacts/behavior_cloning/decision_hybrid_sixteen_epochs.json) · [Tree export settings and verification](../artifacts/behavior_cloning/trees_results.md)
 
 | Quote conditional with width-96 detailed-history neural gate/take | Joint NLL | Joint macro F1 | Quote NLL | Quote acc. |
 | --- | ---: | ---: | ---: | ---: |
@@ -201,17 +201,17 @@ The four variants reproduced the same take conditional NLL of .461375, take cond
 | Tree replacement projected onto neural mask | 1.723189 | .27623 | 1.619573 | .30884 |
 | Equal blend with projected tree | 1.700818 | .27543 | 1.594932 | .31471 |
 
-The same take probabilities give take conditional NLL .44484, conditional accuracy .78106, take AP .42369 and expected sampled take rate 9.34% across all width-96 variants. The 50/50 blend moved predicted argmax takes from 6.42% to 7.10% of validation rows. CPU paired inference uses higher precision for probability scoring and may differ slightly from the GPU epoch logs. [Paired width-96 validation metrics](decision_hybrid_wide.json)
+The same take probabilities give take conditional NLL .44484, conditional accuracy .78106, take AP .42369 and expected sampled take rate 9.34% across all width-96 variants. The 50/50 blend moved predicted argmax takes from 6.42% to 7.10% of validation rows. CPU paired inference uses higher precision for probability scoring and may differ slightly from the GPU epoch logs. [Paired width-96 validation metrics](../artifacts/behavior_cloning/decision_hybrid_wide.json)
 
 ```bash
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
-  imitation-learning/experiments/decision_hybrid.py \
-  imitation-learning/experiments/neural_policy.pt \
-  imitation-learning/experiments/trees_recent_validation.npz \
-  --output imitation-learning/experiments/decision_hybrid_sixteen_epochs.json
+  imitation_learning/experiments/decision_hybrid.py \
+  imitation_learning/artifacts/behavior_cloning/neural_policy.pt \
+  imitation_learning/artifacts/behavior_cloning/trees_recent_validation.npz \
+  --output imitation_learning/artifacts/behavior_cloning/decision_hybrid_sixteen_epochs.json
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
-  imitation-learning/experiments/decision_hybrid.py \
-  imitation-learning/experiments/neural_wide_policy.pt \
-  imitation-learning/experiments/trees_recent_validation.npz \
-  --output imitation-learning/experiments/decision_hybrid_wide.json
+  imitation_learning/experiments/decision_hybrid.py \
+  imitation_learning/artifacts/behavior_cloning/neural_wide_policy.pt \
+  imitation_learning/artifacts/behavior_cloning/trees_recent_validation.npz \
+  --output imitation_learning/artifacts/behavior_cloning/decision_hybrid_wide.json
 ```

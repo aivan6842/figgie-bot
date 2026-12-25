@@ -8,13 +8,13 @@ From the repository root, install Playwright’s Chromium once.
 
 ```bash
 uv run --with playwright playwright install chromium
-uv run --with playwright python imitation-learning/data_collection/collect.py
+uv run --with playwright python imitation_learning/data_collection/collect.py
 ```
 
 If you already have Google Chrome installed, skip the Chromium install and pass `--channel chrome`.
 
 ```bash
-uv run --with playwright python imitation-learning/data_collection/collect.py --channel chrome
+uv run --with playwright python imitation_learning/data_collection/collect.py --channel chrome
 ```
 
 ## Parameters
@@ -36,14 +36,14 @@ uv run --with playwright python imitation-learning/data_collection/collect.py --
 Collect continuously with four workers.
 
 ```bash
-uv run --with playwright python imitation-learning/data_collection/collect.py \
+uv run --with playwright python imitation_learning/data_collection/collect.py \
   --workers 4 --games-per-worker 0
 ```
 
 Watch one session save two short rounds and check that it starts a fresh match between them.
 
 ```bash
-uv run --with playwright python imitation-learning/data_collection/collect.py \
+uv run --with playwright python imitation_learning/data_collection/collect.py \
   --workers 1 --games-per-worker 2 --headed \
   --end-round-after 15 --output /tmp/figgie-smoke
 ```
@@ -61,8 +61,8 @@ The four-worker live test saved eight rounds with complete reveals using **End R
 Stop collection before deleting files. Preview the cleanup first, then add `--delete` to remove the listed files permanently.
 
 ```bash
-python3 imitation-learning/data_collection/clean_incomplete.py
-python3 imitation-learning/data_collection/clean_incomplete.py --delete
+python3 imitation_learning/data_collection/clean_incomplete.py
+python3 imitation_learning/data_collection/clean_incomplete.py --delete
 ```
 
 Use `--data-dir PATH` for recordings stored outside the repository’s `data/` directory. The script checks for an `onRoundEnded` entry with complete starting and final hands for all three bots. It skips unreadable and unrecognized files.

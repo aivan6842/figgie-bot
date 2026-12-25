@@ -3,8 +3,8 @@
 from functools import lru_cache
 from math import comb
 
-from .environment import ANTE, SEATS, UNITS_PER_ASSET, expected_seat_payout
-from .observation import SLOTS, SUITS, Observation
+from imitation_learning.strategy_rl.environment import ANTE, SEATS, UNITS_PER_ASSET, expected_seat_payout
+from imitation_learning.strategy_rl.observation import SLOTS, SUITS, Observation
 
 INITIAL_HAND_SIZE = len(SUITS) * UNITS_PER_ASSET // SEATS
 

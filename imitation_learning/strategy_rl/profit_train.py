@@ -10,45 +10,17 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.distributions import Categorical
 from torch.nn import functional as F
 
+from strategies.profit_policy import ProfitPolicy, profit_priors
+
+from ..paths import STRATEGY_ARTIFACTS
 from .client import DEFAULT_URL, OpponentClient
 from .environment import TradingEnvironment
-from .inventory_policy import inventory_edges
 from .observation import PASS
 from .profit_signal import action_profit_deltas
-from .train import ActorCritic, advance, learner_inputs, opponent_order, save_checkpoint
+from .train import advance, learner_inputs, opponent_order, save_checkpoint
 from .training_plot import TrainingPlot
-
-
-def profit_priors(observations, device):
-    return torch.as_tensor(
-        np.stack([inventory_edges(observation) for observation in observations]),
-        dtype=torch.float32, device=device,
-    )
-
-
-class ProfitPolicy(ActorCritic):
-    """Adjust the public inventory valuation with a learned payout residual."""
-
-    def __init__(self, input_size, action_count, profit_scale=10.0):
-        super().__init__(input_size, action_count)
-        self.profit_scale = profit_scale
-        torch.nn.init.zeros_(self.actor.weight)
-        torch.nn.init.zeros_(self.actor.bias)
-
-    def action_edges(self, hidden, priors):
-        residual = self.actor(hidden)
-        residual = residual - residual[:, PASS:PASS + 1]
-        # The prior already includes the exact trade cash flow. The residual
-        # learns only the difference in marginal payouts, relative to passing.
-        return residual + priors / self.profit_scale
-
-    def forward(self, features, legal, priors):
-        hidden = self.body(features)
-        logits = self.action_edges(hidden, priors).masked_fill(~legal, -torch.inf)
-        return Categorical(logits=logits), self.critic(hidden).squeeze(-1)
 
 
 @torch.no_grad()
@@ -186,7 +158,7 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--torch-threads", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--checkpoint", type=Path, default=Path("profit-policy.pt"))
+    parser.add_argument("--checkpoint", type=Path, default=STRATEGY_ARTIFACTS / "profit-policy.pt")
     parser.add_argument("--save-every", type=int, default=10)
     parser.add_argument("--plot-path", type=Path)
     parser.add_argument("--no-plot-window", action="store_true")

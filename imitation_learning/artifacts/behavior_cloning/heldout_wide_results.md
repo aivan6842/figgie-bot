@@ -55,8 +55,8 @@ Run from the repository root. The script writes [heldout_wide.json](heldout_wide
 
 ```bash
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 .venv/bin/python \
-  imitation-learning/experiments/evaluate_heldout.py \
-  imitation-learning/experiments/neural_wide_policy.pt \
-  imitation-learning/experiments/decision_wide.json \
-  --output imitation-learning/experiments/heldout_wide.json
+  imitation_learning/experiments/evaluate_heldout.py \
+  imitation_learning/artifacts/behavior_cloning/neural_wide_policy.pt \
+  imitation_learning/artifacts/behavior_cloning/decision_wide.json \
+  --output imitation_learning/artifacts/behavior_cloning/heldout_wide.json
 ```

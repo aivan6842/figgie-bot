@@ -2,7 +2,7 @@ from unittest import TestCase
 
 import torch
 
-from strategy_rl.profit_train import ProfitPolicy
+from strategies.profit_policy import ProfitPolicy
 
 
 class ProfitPolicyTests(TestCase):

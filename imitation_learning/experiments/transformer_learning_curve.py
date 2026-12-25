@@ -13,7 +13,7 @@ import torch
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 
-NOTEBOOK = Path(__file__).with_name("transformer.ipynb")
+NOTEBOOK = Path(__file__).resolve().with_name("transformer.ipynb")
 METRICS = {
     "quote_side_suit_log_loss": "Quote side/suit log loss",
     "take_ap": "Take average precision",
@@ -66,11 +66,11 @@ def save_results(records, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=NOTEBOOK.parents[1] / "augmented_data")
+    parser.add_argument("--data-dir", type=Path, default=NOTEBOOK.parents[2] / "augmented_data")
     parser.add_argument("--rounds", nargs="+", default=["1000", "2000", "all"])
     parser.add_argument("--epochs", type=int, default=6)
     parser.add_argument("--batch-size", type=int, default=1024)
-    parser.add_argument("--output", type=Path, default=Path("transformer_learning_curve"))
+    parser.add_argument("--output", type=Path, default=NOTEBOOK.parent.parent / "artifacts" / "behavior_cloning" / "transformer_learning_curve")
     args = parser.parse_args()
     if min(args.epochs, args.batch_size) < 1:
         parser.error("Epochs and batch size must be positive.")

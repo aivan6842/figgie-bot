@@ -1,6 +1,6 @@
 """Serve one frozen imitation checkpoint over a batched JSON HTTP endpoint.
 
-Run with python -m strategy_rl.server. GET /sample returns model configuration
+Run with python -m imitation_learning.strategy_rl.server. GET /sample returns model configuration
 and input shapes. POST /sample accepts one local array (4, 113), one shared
 array (6,), one boolean action mask (16,), and an optional unsigned 64-bit
 sampling seed. The response contains a single integer action index.
@@ -18,9 +18,10 @@ from time import monotonic
 import numpy as np
 import torch
 
-from strategy_rl.features import EXPERIMENTS, neural_experiment
+from ..paths import BEHAVIOR_ARTIFACTS
+from .features import neural_experiment
 
-DEFAULT_CHECKPOINT = EXPERIMENTS / "neural_wide_policy.pt"
+DEFAULT_CHECKPOINT = BEHAVIOR_ARTIFACTS / "neural_wide_policy.pt"
 MAX_REQUEST_BYTES = 65536
 LOGGER = logging.getLogger(__name__)
 

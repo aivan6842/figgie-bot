@@ -11,7 +11,8 @@ import torch
 from .client import DEFAULT_URL, OpponentClient
 from .environment import ANTE, TradingEnvironment, UNITS_PER_ASSET
 from .observation import PASS
-from .train import ActorCritic, learner_inputs, opponent_order
+from strategies.profit_policy import ActorCritic, ProfitPolicy, profit_priors
+from .train import learner_inputs, opponent_order
 
 
 def score_round(env, seed, choose_action):
@@ -75,7 +76,7 @@ def main():
     opponent = partial(opponent_order, client, configuration)
     torch.manual_seed(args.seed)
     if args.inventory or args.compare_inventory:
-        from .inventory_policy import inventory_action
+        from strategies.inventory_policy import inventory_action
 
     if args.inventory:
         policy_kind = "inventory"
@@ -92,8 +93,6 @@ def main():
         device = torch.device("cpu")
         features, legal = learner_inputs([initial], configuration, device)
         if policy_kind == "counterfactual_profit":
-            from .profit_train import ProfitPolicy, profit_priors
-
             policy = ProfitPolicy(features.shape[1], legal.shape[1], checkpoint["args"]["profit_scale"])
         else:
             policy = ActorCritic(features.shape[1], legal.shape[1])

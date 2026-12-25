@@ -14,12 +14,12 @@ History reduced joint NLL by 0.0399 and raised quote-slot accuracy by 1.44 perce
 Commands from the repository root
 
 ```sh
-/usr/bin/time -v .venv/bin/python imitation-learning/experiments/trees.py \
+/usr/bin/time -v .venv/bin/python imitation_learning/experiments/trees.py \
   --mode snapshot --train-rows 40000 --iterations 100 --threads 4 \
-  --output imitation-learning/experiments/trees_snapshot.json
-/usr/bin/time -v .venv/bin/python imitation-learning/experiments/trees.py \
+  --output imitation_learning/artifacts/behavior_cloning/trees_snapshot.json
+/usr/bin/time -v .venv/bin/python imitation_learning/experiments/trees.py \
   --mode history --train-rows 40000 --iterations 100 --threads 4 \
-  --output imitation-learning/experiments/trees_history.json
+  --output imitation_learning/artifacts/behavior_cloning/trees_history.json
 ```
 
 The pilot used the history model with 15 iterations and a target of 10,000 train rows on the first three sorted validation shards. It checked input construction and evaluation on 10,344 train rows and 6,562 validation rows, using 568 MiB peak RSS and 3.81 seconds elapsed. Independent feature checks verified that changing the current action leaves features through that row identical and exchanging spades and clubs permutes the candidate features exactly.
@@ -40,9 +40,9 @@ The original history result reproduced exactly. The resource mask accounts for a
 
 ```sh
 /usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
-  imitation-learning/experiments/trees.py --mode history --train-rows 40000 \
+  imitation_learning/experiments/trees.py --mode history --train-rows 40000 \
   --iterations 100 --threads 3 --compare-quote-masks \
-  --output imitation-learning/experiments/trees_history_masks.json
+  --output imitation_learning/artifacts/behavior_cloning/trees_history_masks.json
 ```
 
 ## Larger take training sample
@@ -59,9 +59,9 @@ With the same unmasked quote head, a fourfold increase in gate and take training
 
 ```sh
 /usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
-  imitation-learning/experiments/trees.py --mode history --train-rows 40000 \
+  imitation_learning/experiments/trees.py --mode history --train-rows 40000 \
   --gate-take-train-rows 160000 --iterations 100 --threads 3 --compare-quote-masks \
-  --output imitation-learning/experiments/trees_history_more_takes.json
+  --output imitation_learning/artifacts/behavior_cloning/trees_history_more_takes.json
 ```
 
 ## Scaling both samples
@@ -78,9 +78,9 @@ This produced the best unmasked joint macro F1 and lowest joint NLL of the teste
 
 ```sh
 /usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
-  imitation-learning/experiments/trees.py --mode history --train-rows 160000 \
+  imitation_learning/experiments/trees.py --mode history --train-rows 160000 \
   --gate-take-train-rows 1000000 --iterations 100 --threads 3 --compare-quote-masks \
-  --output imitation-learning/experiments/trees_history_scaled.json
+  --output imitation_learning/artifacts/behavior_cloning/trees_history_scaled.json
 ```
 
 ## Quote-focused recent-history model
@@ -97,9 +97,9 @@ All variants assigned positive probability to every recorded target. The unmaske
 
 ```sh
 /usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
-  imitation-learning/experiments/trees.py --mode recent --train-rows 400000 \
+  imitation_learning/experiments/trees.py --mode recent --train-rows 400000 \
   --gate-take-train-rows 1000000 --iterations 170 --leaves 47 --threads 4 \
-  --compare-quote-masks --output imitation-learning/experiments/trees_recent.json
+  --compare-quote-masks --output imitation_learning/artifacts/behavior_cloning/trees_recent.json
 ```
 
 ### Validation predictions and model export
@@ -108,12 +108,12 @@ The export repeats the quote-focused fit with the same seed and settings. The NP
 
 ```sh
 /usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
-  imitation-learning/experiments/trees.py --mode recent --train-rows 400000 \
+  imitation_learning/experiments/trees.py --mode recent --train-rows 400000 \
   --gate-take-train-rows 1000000 --iterations 170 --leaves 47 --threads 4 \
   --compare-quote-masks \
-  --validation-predictions imitation-learning/experiments/trees_recent_validation.npz \
-  --model-output imitation-learning/experiments/trees_recent_model.pkl \
-  --output imitation-learning/experiments/trees_recent_export.json
+  --validation-predictions imitation_learning/artifacts/behavior_cloning/trees_recent_validation.npz \
+  --model-output imitation_learning/artifacts/behavior_cloning/trees_recent_model.pkl \
+  --output imitation_learning/artifacts/behavior_cloning/trees_recent_export.json
 ```
 
 The export rerun exactly reproduced the recorded recent-model metrics in 86.73 seconds elapsed, peaking at 3.80 GiB RSS. All 471,218 validation keys were unique and matched their dataset targets. The exported distributions normalized correctly, and reloading the 2,760,075-byte model bundle reproduced the exported predictions for the first validation shard. The compressed predictions occupy 35,212,364 bytes.

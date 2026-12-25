@@ -221,7 +221,7 @@ async def run(args):
     try:
         from playwright.async_api import async_playwright
     except ImportError:
-        raise SystemExit("Install Playwright as shown in imitation-learning/README.md")
+        raise SystemExit("Install Playwright as shown in imitation_learning/data_collection/README.md")
 
     store = RecordingStore(args.output)
     async with async_playwright() as playwright:
