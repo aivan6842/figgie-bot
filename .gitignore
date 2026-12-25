@@ -13,3 +13,7 @@ __pycache__/
 
 # Streamed game recordings
 /data/
+
+# Derived Parquet datasets
+/formatted_data/
+/augmented_data/

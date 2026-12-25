@@ -4,7 +4,7 @@ The current training loop depends on Chrome and Jane Street’s server to play a
 
 ## Collect games in parallel
 
-Use `collect.py` to record private Figgie games with three Hard bots per game. The [collector README](README.collect.md) covers setup, every command-line option, and how to check recordings and diagnostics.
+Use `data_collection/collect.py` to record private Figgie games with three Hard bots per game. The [collector README](data_collection/README.md) covers setup, every command-line option, and how to check recordings and diagnostics.
 
 ## Start with one complete round
 
@@ -14,20 +14,42 @@ Use `collect.py` to record private Figgie games with three Hard bots per game. T
 
 ## Action table columns
 
+Run the converter from the repository root. It processes independent recordings in four worker processes by default and writes Zstandard-compressed Parquet files to the gitignored `formatted_data/` directory.
+
+```sh
+uv pip install pyarrow
+uv run python imitation-learning/data_collection/format_recordings.py --workers 4
+```
+
+`--data-dir` and `--output` override the input and output directories. A complete `data/<name>.jsonl` produces `formatted_data/<name>.parquet`, including any filename suffix used to avoid collisions. Rerunning replaces each successfully converted file atomically. Incomplete reveals are skipped. Replay errors identify the source file and produce a nonzero exit status.
+
+```python
+import pandas as pd
+
+actions = pd.read_parquet("formatted_data")
+```
+
 Write one row per confirmed bot action from complete rounds. Store the table in Parquet. The observation columns describe what the acting bot knew immediately before the action. For a take, the quote is still on the book and the bot still has its pre-fill hand and cash.
 
 | Columns | Meaning |
 | --- | --- |
 | `game_id`, `round_id`, `bot_id`, `bot_name`, `seq_id` | Figgie match ID, round number, bot seat ID, bot name when available, and original event sequence number. The row key is `(game_id, round_id, seq_id)`. A seat ID identifies a bot within a match. |
+| `common_suit`, `goal_suit` | The suit with 12 cards across the revealed starting hands and the other suit of the same color, respectively. These round-level labels are available after the reveal. Exclude them from action-model inputs to prevent leakage. |
 | `timestamp_utc`, `round_elapsed_ms`, `time_remaining_s` | Action timestamp, time since the start of active play, and time remaining in the round when available. |
 | `ms_since_prev_bot_action`, `ms_since_prev_market_event` | Gaps since the same bot last acted and since the last public book change or fill. These measure elapsed time between observations. |
-| `hand_spades`, `hand_clubs`, `hand_diamonds`, `hand_hearts`, `cash` | The acting bot’s card counts and chip balance before the action. |
+| `hand_spades`, `hand_clubs`, `hand_diamonds`, `hand_hearts` | The acting bot’s card counts before the action. |
+| `pre_action_cash`, `cash` | The acting bot’s chip balance before the action. Both columns contain the same value. |
+| `post_action_cash` | The acting bot’s chip balance immediately after the action. A take applies the trade price, and quotes and cancellations leave the balance unchanged. Round payouts are excluded. Use this column as an outcome in analysis and use pre-action cash for model inputs. |
 | `{suit}_{bid_or_ask}_price`, `{suit}_{bid_or_ask}_seat_id`, `{suit}_{bid_or_ask}_quote_id` | Best bid and ask price, owner, and quote ID for each of the four suits. For example, `spades_ask_price`. Leave fields null when that side is empty. |
 | `{suit}_last_fill_price`, `{suit}_ms_since_last_fill` | Most recent public fill price and how long ago it traded, for each suit. Leave fields null before the first fill in that suit. |
 | `action_type`, `action_suit`, `action_side`, `action_price`, `action_quote_id` | The confirmed action and its applicable fields. Use `quote`, `cancel`, or `take` for `action_type`. Use the affected quote’s side, `bid` or `ask`, for `action_side`. Leave inapplicable fields null. |
 | `maker_seat_id`, `taker_seat_id` | Fill participants. Both fields are null for quotes and cancellations. |
 
 If A posts an offer and B buys it, A gets a quote row and B gets a take row. Replay both sides of the fill after emitting the take row. Apply automatic quote removals during replay so later rows see the correct book. Use the reveal to reconstruct the bot’s own hand. Keep other players’ private cards and future events out of its features.
+
+Current recordings attach the public book and countdown to each bot action before Figgie applies it. `round_elapsed_ms` measures countdown time consumed since the collector first observed the active round, in one-second increments. Timer ticks and automatic quote removals update the observation without producing action rows. Opening cash is recovered by reversing the first fill in the public trade history. Bot names and cash are null when a round has no fills.
+
+Older recordings lack those observations. Their between-fill quotes can be stale, their elapsed time is null, and their remaining time is available only on takes. To require observed books and clocks for every action, convert new recordings with `--require-observations` and a fresh output directory.
 
 ## Sample waits for a timing model
 

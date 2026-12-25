@@ -30,6 +30,7 @@
   const recordingQueue = [];
   const recordedQuotes = new Map();
   let recordedMatch = null, recordedRound = null;
+  let recordingObservation = null;
   let recording = false, writingRecording = false, recordingRetry = 0;
   let recordingFile = "", recordingError = "";
   const requestPrefix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -307,6 +308,42 @@
     return { ...entry, actorSeatId, actorIsBot: player?.isBot ?? null };
   }
 
+  function preActionObservation(entry) {
+    if (!store) return null;
+    if (DEAL_EVENTS.has(entry.event)) {
+      recordingObservation = null;
+      return null;
+    }
+    if (store.matchState !== 2 || store.isRoundEnded ||
+        !Number.isInteger(store.timeLeftInMatch) || store.timeLeftInMatch < 0) return null;
+
+    const timeRemainingSeconds = store.timeLeftInMatch;
+    if (recordingObservation?.matchId !== store.matchId ||
+        recordingObservation?.round !== store.currentRound ||
+        (recordingObservation.initialSeconds === 0 && timeRemainingSeconds > 0)) {
+      recordingObservation = {
+        matchId: store.matchId, round: store.currentRound,
+        initialSeconds: timeRemainingSeconds, lastMarketMs: null,
+      };
+    }
+    if (!["onEventSetTradeValue", "onEventCancelTrade",
+          "onEventCompleteTrade", "onEventClearTradeValue"].includes(entry.event)) return null;
+
+    const previousMarketMs = recordingObservation.lastMarketMs;
+    recordingObservation.lastMarketMs = entry.elapsedMs;
+    const book = Object.fromEntries(SUITS.map(suit => [suit,
+      Object.fromEntries(["bid", "offer"].map(side => {
+        const q = store.tradeRow?.[suit]?.[side];
+        return [side, q?.seatId == null ? null : { seatId: q.seatId, price: q.price, tradeId: q.tradeId }];
+      }))
+    ]));
+    return {
+      book, timeRemainingSeconds,
+      roundElapsedMs: Math.max(0, recordingObservation.initialSeconds - timeRemainingSeconds) * 1000,
+      msSincePrevMarketEvent: previousMarketMs === null ? null : Math.round(entry.elapsedMs - previousMarketMs),
+    };
+  }
+
   function record(direction, event, payload) {
     const entry = { seq: ++sequence, at: new Date().toISOString(), elapsedMs: performance.now() - startedPerf, direction, event, payload: clean(payload) };
     records.push(entry);
@@ -314,6 +351,8 @@
       const game = store?.matchId;
       const roundNumber = store?.currentRound;
       const startsDeal = DEAL_EVENTS.has(event);
+      // Socket.IO calls onAny before the event-specific handlers mutate the store.
+      const observation = preActionObservation(entry);
       // Socket catch-all listeners can run before Figgie updates its store.
       // Process incoming events in order so human quotes can identify a bot taking them.
       queueMicrotask(() => {
@@ -332,6 +371,7 @@
         } else if (!finalState && recorded.actorIsBot !== true) {
           return;
         }
+        if (observation) recorded.observation = observation;
         recordingQueue.push({ matchId: eventGame, round: eventRound, adapterVersion: VERSION,
           clientId: requestPrefix, entry: recorded });
         void flushRecording();

@@ -8,7 +8,7 @@ class MockSocket {
  on(n,f){if(!this.listeners.has(n))this.listeners.set(n,new Set());this.listeners.get(n).add(f);}
  off(n,f){this.listeners.get(n)?.delete(f);}
  emit(name,payload){this.emitted.push({name,payload,at:performance.now()});for(const f of this.out)f(name,payload);}
- receive(name,payload){for(const f of this.listeners.get(name)||[])f(payload);for(const f of this.any)f(name,payload);}
+ receive(name,payload){for(const f of this.any)f(name,payload);for(const f of this.listeners.get(name)||[])f(payload);}
 }
 let socket=new MockSocket();
 const store={matchId:'test-match',currentRound:1,matchState:2,isPaused:false,isRoundEnded:false,timeLeftInMatch:100,
@@ -195,7 +195,14 @@ window.addEventListener('message', e=>{
   figgieBot.disconnectNative();
   const cap=figgieBot.config.maxRecords;
   figgieBot.config.maxRecords=1;
+  store.tradeRow.hearts={offer:{seatId:1,price:10,tradeId:'cleared-offer'}};
+  store.timeLeftInMatch=43;
+  const updateClock=({time})=>{store.timeLeftInMatch=time;};
+  const clearOffer=()=>{delete store.tradeRow.hearts.offer;};
+  socket.on('onDecrementTimer',updateClock);
+  socket.on('onEventClearTradeValue',clearOffer);
   socket.receive('onDecrementTimer',{time:42});
+  socket.receive('onEventClearTradeValue',{suit:'hearts',type:'offer'});
   const history=[{type:'trade',suit:'hearts',price:7,buyer:{seatId:1},seller:{seatId:0},timestamp:42}];
   socket.receive('onEventSetTradeValue',{suit:'hearts',type:'offer',price:7,seatId:0,tradeId:'recorded-offer'});
   socket.receive('onEventCompleteTrade',{suit:'hearts',price:7,tradeid:'recorded-offer',traderIds:{buyer:1,seller:0},newTradeHistory:history});
@@ -234,6 +241,11 @@ window.addEventListener('message', e=>{
     'bid fill attributes the decision to the bot seller');
   const fill=labeledOffer.payload;
   check(!('newTradeHistory' in fill) && fill.tradeTimeRemainingSeconds===42,'disk fill preserves server countdown without cumulative trade history');
+  check(labeledOffer.observation.book.hearts.offer===null &&
+    labeledOffer.observation.timeRemainingSeconds===42 && labeledOffer.observation.roundElapsedMs===1000,
+    'disk captures the live book and clock after a clear and timer tick without persisting either event');
+  socket.off('onDecrementTimer',updateClock);
+  socket.off('onEventClearTradeValue',clearOffer);
   figgieBot.config.maxRecords=cap;
   const oldSocket=socket;socket=new MockSocket();await new Promise(r=>setTimeout(r,1100));
   check(oldSocket.any.size===0 && socket.any.size===1,'game socket replacement cleans listeners');
