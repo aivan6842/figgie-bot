@@ -1,4 +1,4 @@
-# Figgie Bot · Learning to trade from recorded games
+# Figgie Bot · Learning to Trade
 
 In [Figgie](https://www.figgie.com/how-to-play.html), players trade cards before they know which suit will pay out. Can a bot learn when to accept a trade, post its own price, or wait?
 
