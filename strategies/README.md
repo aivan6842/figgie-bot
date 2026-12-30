@@ -19,6 +19,19 @@ uv run python -m figgie_bot --strategy strategies/simple.py
 
 After editing: check **Dry run** in the widget if execution is live, stop the server with Ctrl+C, then run the same command again. No compilation or extension reload is needed for strategy-only edits. Reload the extension and game once for this multi-action API update (version 0.6.0). Connection failures retry automatically; after a strategy error, click **Connect server** in the panel once the server is restarted. Evaluation starts/resumes in dry run; uncheck **Dry run** only when you want strategy orders submitted.
 
+### Quote-capable PPO
+
+Run a sandbox-trained maker checkpoint through the Chrome extension using the local strategy server. The frozen opponent service is only needed for sandbox rollouts.
+
+```bash
+FIGGIE_PPO_CHECKPOINT=imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt \
+  uv run python -m figgie_bot --strategy strategies/maker_ppo.py
+```
+
+Select the checkpoint explicitly with `FIGGIE_PPO_CHECKPOINT`. The default is `imitation_learning/artifacts/strategy_rl/maker-ppo.pt`. The live strategy loads the checkpoint on CPU and uses greedy decisions. Join a private four-player game with three bots and check the proposed actions in **Dry run**. If needed, click **Connect server**. Uncheck **Dry run** to submit orders during the active round.
+
+The strategy consumes live snapshots and observed transfers. It pauses for the round if the trade history has a gap or a fill is missing counterparties. The checkpoint was trained with sandbox observations, payout rules, and frozen opponents. Live quote history, settlement, and opponent behavior differ, so sandbox profit is only evidence for sandbox performance.
+
 ### Bayesian strategy
 
 `bayesian_strat.py` implements 12 configuration posteriors, stratified sampled

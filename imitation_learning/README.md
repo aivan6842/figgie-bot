@@ -39,6 +39,7 @@ uv run python imitation_learning/data_collection/augment_recordings.py --workers
 | [MLP.ipynb](experiments/MLP.ipynb), [GBDT.ipynb](experiments/GBDT.ipynb), [transformer.ipynb](experiments/transformer.ipynb) | Compare action models. The Transformer adds past book snapshots and fills. |
 | [transformer_learning_curve.py](experiments/transformer_learning_curve.py) | Fit the Transformer on different counts of source rounds and export curves and per-epoch CSVs. |
 | [Goal-suit notebooks](experiments/) | GBDT, MLP, and Transformer experiments for predicting the revealed goal suit. They share [goal_suit_features.py](experiments/goal_suit_features.py). |
+| [goal_suit_ablation.py](experiments/goal_suit_ablation.py) | Compare current hand alone with hand and public market history on the same held-out games. Use `--snapshot-only` for a model with live quotes and the latest fill per suit. Reports log loss and accuracy by clock phase. |
 
 The served policy trains on observed quote and take actions, conditioned on the acting bot's hand, cash, and pre-action market history. It scores legal actions by suit and side, with separate quote and take components. The server samples from those masked probabilities. The sandbox provides quote prices and takes turns in seat order.
 
@@ -77,15 +78,44 @@ QT_API=PySide6 MPLBACKEND=QtAgg uv run --with pyside6-essentials \
   python -m imitation_learning.strategy_rl.profit_train --envs 25 --device cuda --updates 100
 ```
 
+The plot includes the immediate training target in chips per decision relative to passing. It shows the target for the greedy learner's choice and the best legal action under simulator holdings. The optimizer fits legal trade targets divided by `--profit-scale` (10 by default). The training profit panel reflects teacher and random actions during exploration. A separate panel compares the greedy policy with the inventory baseline on paired validation rounds, without exploration. The JSON log includes the paired expected-profit difference, its confidence interval, and the fraction of rounds with positive realized profit. Use `--validation-rounds` to adjust the check and `--validate-every` to set its frequency. If a checkpoint beats inventory on these rounds, the highest-scoring one is also saved with a `-best` suffix. Evaluate it on different seeds to estimate its performance.
+
+The experimental `--response-steps 2 --response-samples 2` option labels trades using short simulated continuations. Each candidate and pass use the same rollout seeds, with the shared frozen model supplying opponent responses and the inventory policy making subsequent learner decisions. Labels use expected settlement at the end of each continuation. On 48 paired rounds starting at seed 61000, directly selecting actions from these labels averaged +0.12 expected chips per round, versus +5.75 for public inventory and +6.86 for the immediate full-information selector. This mode costs more opponent inference and remains disabled by default.
+
 ```sh
 uv run python -m imitation_learning.strategy_rl.evaluate \
   imitation_learning/artifacts/strategy_rl/profit-policy.pt \
   --compare-inventory --rounds 512 --seed 40000
 ```
 
-Use `evaluate --inventory` to evaluate the standalone inventory policy without a checkpoint. For PPO, use `python -m imitation_learning.strategy_rl.train` and pass `--reward-mode realized`, `expected`, or `dense`. Use `--resume` to continue a PPO checkpoint, and `--no-plot-window` on either trainer for headless runs.
+Use `evaluate --inventory` to evaluate the standalone inventory policy without a checkpoint. For PPO, use `python -m imitation_learning.strategy_rl.train` and pass `--reward-mode realized`, `expected`, or `dense`. The PPO plot includes mean reward per decision after applying `--reward-scale`. Use `--resume` to continue a PPO checkpoint, and `--no-plot-window` on either trainer for headless runs.
 
 In 512 paired rounds against the frozen opponent, inventory averaged +2.04 target-averaged chips per round versus −14.75 for always-pass. A separate 128-round pilot did not establish an improvement from the learned correction over inventory.
+
+### PPO with passive quotes
+
+With the opponent server running, start quote-capable PPO from the repository root.
+
+```sh
+QT_API=PySide6 MPLBACKEND=QtAgg uv run --with pyside6-essentials \
+  python -m imitation_learning.strategy_rl.train --maker --envs 25 --device cuda \
+  --steps 96 --updates 150 --reward-mode dense --reward-scale 10 \
+  --checkpoint imitation_learning/artifacts/strategy_rl/maker-ppo.pt
+```
+
+The policy can pass, take an open quote, or post a bid or ask at one of three price offsets. It masks unavailable actions and starts from the inventory-based maker, which takes a positive edge or posts a quote when the estimated gain on a fill exceeds 0.5 chips. PPO learns when to override that choice. The simulator applies actual cash and inventory changes when an opponent fills the learner's order. Dense training rewards track changes in cash plus target-averaged settlement value, and sum to the round's target-averaged profit. The plot includes realized rollout profit, quote action rate, and paired validation profit against the original maker. `--no-plot-window` saves a PNG on headless machines.
+
+The trainer saves a `-best` checkpoint when a validation policy beats the maker in both realized and target-averaged mean profit. It continues to save the latest checkpoint separately. Compare the chosen checkpoint on fresh seeds with both opponent pricing models before making a profitability claim. The second command refits alternate opponent prices from local formatted recordings.
+
+```sh
+uv run python -m imitation_learning.strategy_rl.evaluate \
+  imitation_learning/artifacts/strategy_rl/maker-ppo.pt --rounds 1024 --seed 500000
+
+uv run python -m imitation_learning.experiments.sandbox_quote_price_stress \
+  --policy imitation_learning/artifacts/strategy_rl/maker-ppo.pt \
+  --rounds 512 --seed 600000 \
+  --output imitation_learning/artifacts/strategy_rl/maker-ppo-price-stress.json
+```
 
 ## Start with one complete round
 

@@ -4,7 +4,10 @@ import sys
 
 
 class TrainingPlot:
-    def __init__(self, path, show=True, *, title="PPO training", expected_profit=False, extra_panels=None):
+    def __init__(
+        self, path, show=True, *, title="PPO training", expected_profit=False,
+        extra_panels=None, diagnostic_panels=(),
+    ):
         import matplotlib
         import matplotlib.pyplot as plt
 
@@ -12,7 +15,8 @@ class TrainingPlot:
             plt.switch_backend("Agg")
         self.plt = plt
         self.path = path
-        self.figure, axes = plt.subplots(2, 2, figsize=(10, 7), layout="constrained")
+        rows = 2 + (len(diagnostic_panels) + 1) // 2
+        self.figure, axes = plt.subplots(rows, 2, figsize=(11, 3.2 * rows), layout="constrained")
         self.figure.suptitle(title)
         profit_lines = (
             ("mean_profit_update", "Rounds finished this update"),
@@ -33,14 +37,18 @@ class TrainingPlot:
             (axis, title, metrics)
             for axis, (title, metrics) in zip((axes[0, 1], axes[1, 0], axes[1, 1]), extra_panels)
         )
-        self.updates = []
+        for axis, panel in zip(axes[2:].flat, diagnostic_panels):
+            title, metrics = panel
+            self.panels += ((axis, title, metrics),)
+        for axis in list(axes[2:].flat)[len(diagnostic_panels):]:
+            axis.set_visible(False)
         self.series = {}
         for axis, title, metrics in self.panels:
             axis.set(title=title, xlabel="Update")
             axis.grid(alpha=0.25)
             for key, label in metrics:
                 line, = axis.plot([], [], marker=".", label=label)
-                self.series[key] = (line, [])
+                self.series[key] = (line, [], [])
             if len(metrics) > 1:
                 axis.legend()
         self.show = show and self.figure.canvas.required_interactive_framework is not None
@@ -52,11 +60,13 @@ class TrainingPlot:
                   f"Saving the plot to {path}.", file=sys.stderr)
 
     def record(self, metrics):
-        self.updates.append(metrics["update"])
-        for key, (line, values) in self.series.items():
+        for key, (line, updates, values) in self.series.items():
+            if key not in metrics:
+                continue
             value = metrics[key]
+            updates.append(metrics["update"])
             values.append(value if value is not None else float("nan"))
-            line.set_data(self.updates, values)
+            line.set_data(updates, values)
         for axis, _, _ in self.panels:
             axis.relim()
             axis.autoscale_view()

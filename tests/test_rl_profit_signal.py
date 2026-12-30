@@ -5,7 +5,7 @@ import numpy as np
 
 from imitation_learning.strategy_rl.environment import TradingEnvironment
 from imitation_learning.strategy_rl.observation import PASS
-from imitation_learning.strategy_rl.profit_signal import action_profit_deltas
+from imitation_learning.strategy_rl.profit_signal import action_profit_deltas, response_profit_deltas
 
 
 class ProfitSignalTests(TestCase):
@@ -40,4 +40,24 @@ class ProfitSignalTests(TestCase):
         self.assertEqual(env._rng.getstate(), original._rng.getstate())
         self.assertEqual(env.hands, original.hands)
         self.assertEqual(env.cash, original.cash)
+        self.assertEqual(env.step(PASS), original.step(PASS))
+
+    def test_response_labels_match_immediate_labels_at_settlement(self):
+        env = TradingEnvironment(horizon=1)
+        for seed in range(8):
+            observation = env.reset(seed=seed)
+            np.testing.assert_allclose(
+                response_profit_deltas(env, observation, [4, 9], steps=2),
+                action_profit_deltas(env, observation),
+                atol=1e-6,
+            )
+
+    def test_response_labels_preserve_round_and_are_seeded(self):
+        env = TradingEnvironment(horizon=4)
+        observation = env.reset(seed=0)
+        original = deepcopy(env)
+        labels = response_profit_deltas(env, observation, [1, 2], steps=2)
+        np.testing.assert_array_equal(labels, response_profit_deltas(env, observation, [1, 2], steps=2))
+        np.testing.assert_array_equal(np.isfinite(labels), observation.legal)
+        self.assertEqual(env._rng.getstate(), original._rng.getstate())
         self.assertEqual(env.step(PASS), original.step(PASS))

@@ -58,7 +58,7 @@ class Observation:
 ROUND_SECONDS = 180
 
 
-def from_market_state(state: MarketState) -> Observation:
+def from_market_state(state: MarketState, *, newest_first_trades=None) -> Observation:
     """Adapt a four-seat snapshot using observed trades and current top of book.
 
     A trade snapshot omits the aggressor. Include those trades as transfers,
@@ -67,10 +67,11 @@ def from_market_state(state: MarketState) -> Observation:
     if state.self.seat_id >= 4 or any(seat >= 4 for seat in state.player_seats):
         raise ValueError("The RL policy requires seat IDs 0–3")
 
+    trades = state.recent_trades if newest_first_trades is None else newest_first_trades
     prices, owners, fills, ages = [], [], [], []
     remaining = state.time_remaining_seconds
     timestamps = [
-        trade.time_remaining_seconds for trade in state.recent_trades
+        trade.time_remaining_seconds for trade in trades
         if trade.time_remaining_seconds is not None
     ]
     origin = max(ROUND_SECONDS, remaining or 0, *timestamps)
@@ -78,7 +79,7 @@ def from_market_state(state: MarketState) -> Observation:
     time_ms = round((origin - current_remaining) * 1000)
 
     events = []
-    for trade in reversed(state.recent_trades):
+    for trade in reversed(trades):
         suit = SUITS.index(trade.suit.value)
         timestamp = trade.time_remaining_seconds
         when = time_ms if timestamp is None else min(time_ms, round((origin - timestamp) * 1000))
@@ -94,7 +95,7 @@ def from_market_state(state: MarketState) -> Observation:
             owners.append(-1 if quote is None else quote.seat_id)
         fills.append(-1 if market.last_price is None else market.last_price)
         closest = min(
-            (trade.time_remaining_seconds for trade in state.recent_trades
+            (trade.time_remaining_seconds for trade in trades
              if trade.suit.value == name and trade.time_remaining_seconds is not None
              and remaining is not None and trade.time_remaining_seconds >= remaining),
             default=None,

@@ -1,0 +1,162 @@
+{
+  "seed": 72000,
+  "rounds": 64,
+  "policy": "/home/alex/Desktop/figgie-bot/imitation_learning/artifacts/strategy_rl/profit-reward-monitor-best.pt",
+  "results": {
+    "inventory": {
+      "realized": [
+        12.828125,
+        [
+          -4.424045919402918,
+          30.080295919402918
+        ]
+      ],
+      "expected": [
+        0.6445312499999964,
+        [
+          -1.7598361037003136,
+          3.0488986037003065
+        ]
+      ],
+      "takes": 6.921875,
+      "realized_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "learned": {
+      "realized": [
+        19.609375,
+        [
+          1.3001310239654238,
+          37.91861897603458
+        ]
+      ],
+      "expected": [
+        2.8997395833333295,
+        [
+          0.78014830371739,
+          5.0193308629492694
+        ]
+      ],
+      "takes": 7.34375,
+      "realized_vs_inventory": {
+        "mean_difference": 6.78125,
+        "approximate_ci95": [
+          0.9573443892865159,
+          12.605155610713485
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 2.255208333333333,
+        "approximate_ci95": [
+          0.45048045546479853,
+          4.059936211201867
+        ]
+      }
+    },
+    "margin_1": {
+      "realized": [
+        9.9375,
+        [
+          -6.639245613626606,
+          26.514245613626606
+        ]
+      ],
+      "expected": [
+        1.1731770833333304,
+        [
+          -1.225509370059504,
+          3.571863536726165
+        ]
+      ],
+      "takes": 5.5625,
+      "realized_vs_inventory": {
+        "mean_difference": -2.890625,
+        "approximate_ci95": [
+          -11.322386116724896,
+          5.541136116724896
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.528645833333334,
+        "approximate_ci95": [
+          -1.4286929904954278,
+          2.4859846571620956
+        ]
+      }
+    },
+    "margin_2": {
+      "realized": [
+        8.296875,
+        [
+          -7.475498374002985,
+          24.069248374002985
+        ]
+      ],
+      "expected": [
+        2.9531249999999973,
+        [
+          0.735710477337093,
+          5.170539522662901
+        ]
+      ],
+      "takes": 5.0625,
+      "realized_vs_inventory": {
+        "mean_difference": -4.53125,
+        "approximate_ci95": [
+          -14.011215799648225,
+          4.948715799648225
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 2.308593750000001,
+        "approximate_ci95": [
+          -0.683400752134478,
+          5.30058825213448
+        ]
+      }
+    },
+    "margin_4": {
+      "realized": [
+        7.578125,
+        [
+          -6.694282335642921,
+          21.85053233564292
+        ]
+      ],
+      "expected": [
+        -1.294270833333334,
+        [
+          -3.8792200537766384,
+          1.2906783871099705
+        ]
+      ],
+      "takes": 2.625,
+      "realized_vs_inventory": {
+        "mean_difference": -5.25,
+        "approximate_ci95": [
+          -16.042543207645217,
+          5.542543207645217
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": -1.9388020833333304,
+        "approximate_ci95": [
+          -4.84195130910444,
+          0.9643471424377785
+        ]
+      }
+    }
+  }
+}

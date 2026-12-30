@@ -1,0 +1,76 @@
+{
+  "files": 1024,
+  "seed": 42,
+  "metrics": {
+    "all": {
+      "quotes": 66874,
+      "games": 205,
+      "sandbox_mae": 2.6004725304303618,
+      "sandbox_exact_rate": 0.4289260400155516,
+      "sandbox_mean_aggressiveness_error": 1.1816251457965727,
+      "sandbox_price_rejected_by_book_rate": 0.0,
+      "observed_price_rejected_by_book_rate": 0.0,
+      "tree_mae": 1.3962825612345606,
+      "tree_exact_rate": 0.3388013278703233,
+      "tree_price_rejected_by_book_rate": 0.04843436911206149,
+      "hybrid_mae": 1.316430899901307,
+      "hybrid_price_rejected_by_book_rate": 0.0
+    },
+    "bid": {
+      "quotes": 38713,
+      "games": 205,
+      "sandbox_mae": 1.676000309973394,
+      "sandbox_exact_rate": 0.43404024487898124,
+      "sandbox_mean_aggressiveness_error": 0.08816159946271278,
+      "sandbox_price_rejected_by_book_rate": 0.0,
+      "observed_price_rejected_by_book_rate": 0.0,
+      "tree_mae": 1.0200707772582853,
+      "tree_exact_rate": 0.36855836540696923,
+      "tree_price_rejected_by_book_rate": 0.015395345232867513,
+      "hybrid_mae": 1.0882132616950377,
+      "hybrid_price_rejected_by_book_rate": 0.0
+    },
+    "ask": {
+      "quotes": 28161,
+      "games": 205,
+      "sandbox_mae": 3.871346898192536,
+      "sandbox_exact_rate": 0.4218955292780796,
+      "sandbox_mean_aggressiveness_error": 2.684812329107631,
+      "sandbox_price_rejected_by_book_rate": 0.0,
+      "observed_price_rejected_by_book_rate": 0.0,
+      "tree_mae": 1.9134618799048329,
+      "tree_exact_rate": 0.29789425091438515,
+      "tree_price_rejected_by_book_rate": 0.09385320123575157,
+      "hybrid_mae": 1.6301622811689926,
+      "hybrid_price_rejected_by_book_rate": 0.0
+    },
+    "empty_same_side": {
+      "quotes": 40519,
+      "games": 205,
+      "sandbox_mae": 4.036303956168711,
+      "sandbox_exact_rate": 0.15454478146054937,
+      "sandbox_mean_aggressiveness_error": 2.2058046842222168,
+      "sandbox_price_rejected_by_book_rate": 0.0,
+      "observed_price_rejected_by_book_rate": 0.0,
+      "tree_mae": 1.935264937436758,
+      "tree_exact_rate": 0.14635109454823664,
+      "tree_price_rejected_by_book_rate": 0.013870036279276389,
+      "hybrid_mae": 1.917075939682618,
+      "hybrid_price_rejected_by_book_rate": 0.0
+    },
+    "occupied_same_side": {
+      "quotes": 26355,
+      "games": 205,
+      "sandbox_mae": 0.3929804591159173,
+      "sandbox_exact_rate": 0.8507683551508253,
+      "sandbox_mean_aggressiveness_error": -0.3929804591159173,
+      "sandbox_price_rejected_by_book_rate": 0.0,
+      "observed_price_rejected_by_book_rate": 0.0,
+      "tree_mae": 0.5676342250047429,
+      "tree_exact_rate": 0.6346803263137925,
+      "tree_price_rejected_by_book_rate": 0.10157465376588883,
+      "hybrid_mae": 0.3929804591159173,
+      "hybrid_price_rejected_by_book_rate": 0.0
+    }
+  }
+}

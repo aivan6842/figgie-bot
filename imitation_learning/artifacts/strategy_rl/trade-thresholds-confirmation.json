@@ -1,0 +1,100 @@
+{
+  "seed": 73000,
+  "rounds": 256,
+  "policy": "/home/alex/Desktop/figgie-bot/imitation_learning/artifacts/strategy_rl/profit-reward-monitor-best.pt",
+  "results": {
+    "inventory": {
+      "realized": [
+        6.2421875,
+        [
+          -2.0064228307965113,
+          14.490797830796511
+        ]
+      ],
+      "expected": [
+        3.2906901041666634,
+        [
+          2.2626570687503333,
+          4.3187231395829935
+        ]
+      ],
+      "takes": 7.4453125,
+      "realized_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "learned": {
+      "realized": [
+        9.09375,
+        [
+          0.4781713807282255,
+          17.709328619271773
+        ]
+      ],
+      "expected": [
+        4.1038411458333295,
+        [
+          3.1035312054286255,
+          5.1041510862380335
+        ]
+      ],
+      "takes": 7.7578125,
+      "realized_vs_inventory": {
+        "mean_difference": 2.8515625,
+        "approximate_ci95": [
+          -1.1124344086329203,
+          6.81555940863292
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.8131510416666663,
+        "approximate_ci95": [
+          -0.05080399556204773,
+          1.6771060788953802
+        ]
+      }
+    },
+    "margin_2": {
+      "realized": [
+        8.953125,
+        [
+          1.0381689452288594,
+          16.86808105477114
+        ]
+      ],
+      "expected": [
+        3.4169921874999973,
+        [
+          2.1263494304029975,
+          4.707634944596997
+        ]
+      ],
+      "takes": 5.15234375,
+      "realized_vs_inventory": {
+        "mean_difference": 2.7109375,
+        "approximate_ci95": [
+          -2.3250516621126485,
+          7.7469266621126485
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.12630208333333395,
+        "approximate_ci95": [
+          -1.2146917504091375,
+          1.4672959170758053
+        ]
+      }
+    }
+  }
+}

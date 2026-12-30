@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from copy import copy
 from dataclasses import dataclass
 from random import Random
 
@@ -132,6 +133,18 @@ class TradingEnvironment:
             reward = mark - self._previous_mark
             self._previous_mark = mark
         return self._observe(0), reward, False
+
+    def fork_for_rollout(self, seed: int) -> TradingEnvironment:
+        """Copy the current round for a counterfactual with independent randomness."""
+        branch = copy(self)
+        branch.hands = [hand.copy() for hand in self.hands]
+        branch.cash = self.cash.copy()
+        branch._book = self._book.copy()
+        branch._last_fills = self._last_fills.copy()
+        branch._events = self._events.copy()
+        branch._rng = Random(seed)
+        branch.reward_mode = "expected"
+        return branch
 
     def _expected_profit(self) -> float:
         payout = sum(

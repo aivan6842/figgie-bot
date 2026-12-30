@@ -1,0 +1,418 @@
+{
+  "seed": 86000,
+  "rounds": 128,
+  "policy": "/home/alex/Desktop/figgie-bot/imitation_learning/artifacts/strategy_rl/profit-reward-monitor-best.pt",
+  "regimes": {
+    "default": {
+      "inventory": {
+        "realized": [
+          2.78125,
+          [
+            -8.950400515021084,
+            14.512900515021084
+          ]
+        ],
+        "target_averaged": [
+          2.4843749999999964,
+          [
+            0.9823551976524221,
+            3.986394802347571
+          ]
+        ],
+        "takes": 7.34375,
+        "realized_vs_inventory": {
+          "mean_difference": 0.0,
+          "approximate_ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "target_averaged_vs_inventory": {
+          "mean_difference": 0.0,
+          "approximate_ci95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "learned": {
+        "realized": [
+          -0.96875,
+          [
+            -12.92990887534482,
+            10.99240887534482
+          ]
+        ],
+        "target_averaged": [
+          3.0885416666666634,
+          [
+            1.5663632284338214,
+            4.610720104899506
+          ]
+        ],
+        "takes": 7.4375,
+        "realized_vs_inventory": {
+          "mean_difference": -3.75,
+          "approximate_ci95": [
+            -8.731550706451243,
+            1.2315507064512428
+          ]
+        },
+        "target_averaged_vs_inventory": {
+          "mean_difference": 0.6041666666666661,
+          "approximate_ci95": [
+            -0.6667928651681123,
+            1.8751261985014445
+          ]
+        }
+      },
+      "maker": {
+        "realized": [
+          11.125,
+          [
+            -1.4175138760420989,
+            23.6675138760421
+          ]
+        ],
+        "target_averaged": [
+          13.044921874999996,
+          [
+            11.247210653671608,
+            14.842633096328385
+          ]
+        ],
+        "takes": 5.3984375,
+        "realized_vs_inventory": {
+          "mean_difference": 8.34375,
+          "approximate_ci95": [
+            0.17377573952459358,
+            16.513724260475406
+          ]
+        },
+        "target_averaged_vs_inventory": {
+          "mean_difference": 10.560546875,
+          "approximate_ci95": [
+            8.643461214083011,
+            12.477632535916989
+          ]
+        }
+      },
+      "fitted_maker": {
+        "realized": [
+          11.125,
+          [
+            -1.4175138760420989,
+            23.6675138760421
+          ]
+        ],
+        "target_averaged": [
+          13.044921874999996,
+          [
+            11.247210653671608,
+            14.842633096328385
+          ]
+        ],
+        "takes": 5.3984375,
+        "realized_vs_inventory": {
+          "mean_difference": 8.34375,
+          "approximate_ci95": [
+            0.17377573952459358,
+            16.513724260475406
+          ]
+        },
+        "target_averaged_vs_inventory": {
+          "mean_difference": 10.560546875,
+          "approximate_ci95": [
+            8.643461214083011,
+            12.477632535916989
+          ]
+        }
+      },
+      "fitted_vs_original_maker": {
+        "realized": {
+          "mean_difference": 0.0,
+          "approximate_ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "target_averaged": {
+          "mean_difference": 0.0,
+          "approximate_ci95": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "fitted_empty_side": {
+      "inventory": {
+        "realized": [
+          6.25,
+          [
+            -6.504423240771194,
+            19.004423240771196
+          ]
+        ],
+        "target_averaged": [
+          6.596354166666664,
+          [
+            4.721031893969793,
+            8.471676439363536
+          ]
+        ],
+        "takes": 7.3515625,
+        "realized_vs_inventory": {
+          "mean_difference": 0.0,
+          "approximate_ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "target_averaged_vs_inventory": {
+          "mean_difference": 0.0,
+          "approximate_ci95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "learned": {
+        "realized": [
+          6.75,
+          [
+            -5.962405761153963,
+            19.462405761153963
+          ]
+        ],
+        "target_averaged": [
+          7.32747395833333,
+          [
+            5.6091249910382315,
+            9.04582292562843
+          ]
+        ],
+        "takes": 7.7109375,
+        "realized_vs_inventory": {
+          "mean_difference": 0.5,
+          "approximate_ci95": [
+            -5.350304773674776,
+            6.350304773674776
+          ]
+        },
+        "target_averaged_vs_inventory": {
+          "mean_difference": 0.7311197916666655,
+          "approximate_ci95": [
+            -0.4716327631939582,
+            1.9338723465272891
+          ]
+        }
+      },
+      "maker": {
+        "realized": [
+          11.34375,
+          [
+            -1.1725740295266522,
+            23.86007402952665
+          ]
+        ],
+        "target_averaged": [
+          13.125651041666664,
+          [
+            11.311484526224158,
+            14.939817557109171
+          ]
+        ],
+        "takes": 6.3046875,
+        "realized_vs_inventory": {
+          "mean_difference": 5.09375,
+          "approximate_ci95": [
+            -1.481815189885734,
+            11.669315189885733
+          ]
+        },
+        "target_averaged_vs_inventory": {
+          "mean_difference": 6.529296875,
+          "approximate_ci95": [
+            5.088611481547484,
+            7.969982268452516
+          ]
+        }
+      },
+      "fitted_maker": {
+        "realized": [
+          11.34375,
+          [
+            -1.1725740295266522,
+            23.86007402952665
+          ]
+        ],
+        "target_averaged": [
+          13.125651041666664,
+          [
+            11.311484526224158,
+            14.939817557109171
+          ]
+        ],
+        "takes": 6.3046875,
+        "realized_vs_inventory": {
+          "mean_difference": 5.09375,
+          "approximate_ci95": [
+            -1.481815189885734,
+            11.669315189885733
+          ]
+        },
+        "target_averaged_vs_inventory": {
+          "mean_difference": 6.529296875,
+          "approximate_ci95": [
+            5.088611481547484,
+            7.969982268452516
+          ]
+        }
+      },
+      "fitted_vs_original_maker": {
+        "realized": {
+          "mean_difference": 0.0,
+          "approximate_ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "target_averaged": {
+          "mean_difference": 0.0,
+          "approximate_ci95": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    }
+  },
+  "fitting": {
+    "starting_seed": 85904,
+    "rounds": 96,
+    "selected": 0,
+    "candidates": [
+      {
+        "margin": 0.5,
+        "opening_bid": 4,
+        "opening_ask": 10,
+        "target_averaged_gain": {
+          "default": 0.0,
+          "fitted_empty_side": 0.0
+        }
+      },
+      {
+        "margin": 0.0,
+        "opening_bid": 4,
+        "opening_ask": 10,
+        "target_averaged_gain": {
+          "default": 0.7925347222222238,
+          "fitted_empty_side": -0.24565972222222157
+        }
+      },
+      {
+        "margin": 1.5,
+        "opening_bid": 4,
+        "opening_ask": 10,
+        "target_averaged_gain": {
+          "default": -2.358506944444443,
+          "fitted_empty_side": -2.5954861111111134
+        }
+      },
+      {
+        "margin": 0.5,
+        "opening_bid": 3,
+        "opening_ask": 11,
+        "target_averaged_gain": {
+          "default": -0.05902777777777649,
+          "fitted_empty_side": -0.8845486111111108
+        }
+      },
+      {
+        "margin": 0.5,
+        "opening_bid": 5,
+        "opening_ask": 9,
+        "target_averaged_gain": {
+          "default": -0.940104166666666,
+          "fitted_empty_side": -0.9739583333333326
+        }
+      },
+      {
+        "margin": 0.5,
+        "opening_bid": 4,
+        "opening_ask": 12,
+        "target_averaged_gain": {
+          "default": -0.435763888888888,
+          "fitted_empty_side": -0.41232638888888884
+        }
+      }
+    ]
+  },
+  "fitted_vs_default": {
+    "inventory": {
+      "realized": {
+        "mean_difference": 3.46875,
+        "approximate_ci95": [
+          -5.407602641044027,
+          12.345102641044027
+        ]
+      },
+      "target_averaged": {
+        "mean_difference": 4.111979166666666,
+        "approximate_ci95": [
+          1.9028668924291456,
+          6.321091440904187
+        ]
+      }
+    },
+    "learned": {
+      "realized": {
+        "mean_difference": 7.71875,
+        "approximate_ci95": [
+          -0.9036017894712245,
+          16.341101789471224
+        ]
+      },
+      "target_averaged": {
+        "mean_difference": 4.238932291666666,
+        "approximate_ci95": [
+          2.460309073480933,
+          6.017555509852399
+        ]
+      }
+    },
+    "maker": {
+      "realized": {
+        "mean_difference": 0.21875,
+        "approximate_ci95": [
+          -9.093938659374208,
+          9.531438659374208
+        ]
+      },
+      "target_averaged": {
+        "mean_difference": 0.08072916666666652,
+        "approximate_ci95": [
+          -1.6899009513387009,
+          1.851359284672034
+        ]
+      }
+    },
+    "fitted_maker": {
+      "realized": {
+        "mean_difference": 0.21875,
+        "approximate_ci95": [
+          -9.093938659374208,
+          9.531438659374208
+        ]
+      },
+      "target_averaged": {
+        "mean_difference": 0.08072916666666652,
+        "approximate_ci95": [
+          -1.6899009513387009,
+          1.851359284672034
+        ]
+      }
+    }
+  }
+}

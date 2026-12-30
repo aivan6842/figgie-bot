@@ -32,7 +32,7 @@ The intervals summarize 64 draws over the fixed validation set. They capture sam
 Run from the workspace root.
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 .venv/bin/python \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 uv run python \
   imitation_learning/experiments/behavior_audit.py \
   --shards augmented_data/validation \
   --checkpoint imitation_learning/artifacts/behavior_cloning/neural_wide_policy.pt \

@@ -54,7 +54,7 @@ The largest absolute sampled error among the tested time bins with a legal take 
 Run from the repository root. The script writes [heldout_wide.json](heldout_wide.json).
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 .venv/bin/python \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 uv run python \
   imitation_learning/experiments/evaluate_heldout.py \
   imitation_learning/artifacts/behavior_cloning/neural_wide_policy.pt \
   imitation_learning/artifacts/behavior_cloning/decision_wide.json \

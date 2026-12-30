@@ -74,8 +74,6 @@ uv manages dependencies in `pyproject.toml` and `uv.lock`, with the local enviro
 
 Add simulation dependencies with `uv add PACKAGE_NAME`; uv updates both project metadata and the lockfile. Commit those files, not `.venv/`. The strategy worker uses the same interpreter/environment as the server, so installed packages are available to your strategy. Pydantic handles model validation and serialization.
 
-If you prefer an activated shell, run `source .venv/bin/activate`, then `python -m figgie_bot`.
-
 ## Load the browser adapter
 
 1. Open `chrome://extensions` and enable **Developer mode**.

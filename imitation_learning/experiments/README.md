@@ -1,4 +1,36 @@
-# Figgie behavior cloning experiments
+# Experiment log
+
+The numbered sections follow the order in which the project first tried each approach. Related reruns are grouped together. Detailed metrics and reproduction commands follow the timeline.
+
+## 01 Live strategy baselines
+
+The [threshold bot](../../strategies/simple.py) established a baseline. A [Bayesian strategy](../../strategies/bayesian_strat.py) estimated trade value under hidden deck configurations, and an [LLM strategy](../../strategies/agentic.py) tested structured decisions. These strategies established the live interface and had no comparable profit benchmark.
+
+## 02 Action prediction and more data
+
+The snapshot [GBDT](GBDT.ipynb) and [MLP](MLP.ipynb) reached roughly .24 and .218 macro F1 on their respective splits. MLP iterations explored class weighting and regularization. The [Transformer](transformer.ipynb) added book and fill histories, then factorized take versus quote and the side/suit decision. [Additional recordings and symmetry augmentation](../data_collection/README.md) expanded training while preserving original games for evaluation. The [learning curve](transformer_learning_curve.py) improved joint NLL from 1.775 at 1,000 source rounds to 1.741 at 2,000. Full data reached 1.733 at its lowest saved NLL.
+
+## 03 Goal-suit prediction
+
+A separate target was tested with [GBDT](goal_suit_gbdt.ipynb), [MLP](goal_suit_mlp.ipynb) and [Transformer](goal_suit_transformer.ipynb) notebooks. The later [feature ablation](#goal-suit-prediction) measured 33.0% early-round and 87.6% late-round accuracy using hand and market history.
+
+## 04 Opponent model selection and audit
+
+[Quote priors](#conditional-quote-frequency-baseline), [suit-shared trees](#suit-shared-tree-experiments), and [masked neural models](#shared-suit-neural-policy) tested feature history and legal action masks. [Take thresholds](#deterministic-action-diagnostics) improved F1 while overpredicting takes. [Tree blends](#tree-and-neural-quote-ensemble) added scoring cost for a modest F1 gain. The standalone width-96 neural scorer had the lowest validation NLL and became the frozen simulator opponent. On 477,867 original test actions it reached .273 joint macro F1 and 78.3% conditional take side/suit accuracy. [Held-out results](../artifacts/behavior_cloning/heldout_wide_results.md) · [Behavior audit](../artifacts/behavior_cloning/behavior_audit.md)
+
+## 05 Take-only strategy learning
+
+[PPO](../strategy_rl/train.py) compared terminal realized, target-averaged, and dense expected rewards. The [counterfactual trainer](../strategy_rl/profit_train.py) learned trade values relative to passing and tested short opponent-response rollouts. Holdout gains over the inventory heuristic were inconclusive. Wider trade margins and quote-derived holdings bounds gave similarly inconclusive gains. [Training guide](../README.md#train-and-evaluate-the-strategy) · [Paired trading experiments](../artifacts/strategy_rl/sandbox-trading-experiments.md)
+
+## 06 Passive quoting and pricing
+
+A [passive quoting heuristic](#sandbox-passive-quoting) beat take-only inventory by +9.73 realized chips per round on 256 paired seeds. The [quote-price diagnostic](#quote-price-diagnostic) found the largest errors on empty book sides. A fitted model for those prices provided a second regime for [stress tests](sandbox_quote_price_stress.py). A parameter sweep retained the original passive quote settings. [Fitting results](../artifacts/strategy_rl/maker-training-86000.json)
+
+## 07 Maker PPO
+
+[Maker PPO](../../strategies/maker_policy.py) learned to adjust the heuristic across pass, take, and legal quote actions. At 150 updates it averaged +25.38 realized chips per round with default opponent prices and +20.12 with fitted prices. The paired gains over the heuristic were +14.39 and +13.89 chips per round, respectively, with both approximate 95% intervals above zero. The paired evaluation uses 256 seeds per regime and the 150-update checkpoint. [Holdout data](../artifacts/strategy_rl/maker-ppo-holdout.json) · [250-update training curve](../artifacts/strategy_rl/maker-ppo-250-training.png) · [1,000-update training curve](../artifacts/strategy_rl/maker-ppo-1000-training.png)
+
+## Behavior cloning benchmark summary
 
 The width-96 neural policy with detailed history had the lowest joint validation NLL among the models and ensembles tested, at 1.69981, with hard argmax macro F1 .26865. It sampled an expected 9.34% takes on validation, close to the recorded 9.21%, and scored a prepared single decision in 93.65 μs median on one CPU thread. The 50/50 tree quote blend with this policy improved hard macro F1 to .27543 in the paired evaluation and increased NLL to 1.70082 while requiring both scorers. The deterministic take-rule diagnostic improved F1 at the cost of a higher take rate. [Selected neural checkpoint](../artifacts/behavior_cloning/neural_wide_policy.pt)
 
@@ -12,7 +44,7 @@ The width-96 neural policy with detailed history had the lowest joint validation
 | Recent-history tree, resource and spread mask | 1.74610 | .23836 | 3.39/3.49 ms |
 | Width-48 history neural | 1.74641 | .25978 | 84.4/94.9 μs |
 
-CPU measurements time single-row scoring from precomputed features on one thread. The cost of maintaining or computing history and converting simulated state into model inputs is outside these timings. The models predict type and slot for recorded action rows. A simulator still needs action timing, quote price generation, live-state legality and closed-loop validation. Validation scores guide the experiment choices. Test and simulator performance remain unmeasured.
+CPU measurements time single-row scoring from precomputed features on one thread. The cost of maintaining or computing history and converting simulated state into model inputs is outside these timings. The models predict type and slot for recorded action rows. A simulator still needs action timing, quote price generation, live-state legality and closed-loop validation. Validation scores guide the experiment choices. The later held-out audit assesses the frozen policy on recorded states. Strategy profit is measured separately in the sandbox.
 
 The main entry points are the [neural trainer and checkpoint loader](neural.py), [tree trainer and prediction exporter](trees.py), [quote frequency baseline](quote_baseline.py), [deterministic decision analysis](decision_thresholds.py) and [hybrid probability analysis](decision_hybrid.py). The [width-48 checkpoint](../artifacts/behavior_cloning/neural_policy.pt) and [recent-history tree model bundle](../artifacts/behavior_cloning/trees_recent_model.pkl) also reproduce the paired comparisons.
 
@@ -47,7 +79,7 @@ The [Transformer notebook](transformer.ipynb) contains the saved full-data run. 
 The original learning curve invocation is recorded below for provenance. It executes the notebook's split cell, which materializes test rows as well as training and validation. Use the new train/validation-only entry points for model selection.
 
 ```bash
-.venv/bin/python imitation_learning/experiments/transformer_learning_curve.py \
+uv run python imitation_learning/experiments/transformer_learning_curve.py \
   --rounds 1000 2000 --epochs 6 --batch-size 1024 \
   --output imitation_learning/artifacts/behavior_cloning/transformer_learning_curve_reproduction
 ```
@@ -70,7 +102,7 @@ The later resource check showed about 20 GiB of available RAM and 5.8 GiB of fre
 Accuracy uses the first argmax in the script's slot order, including for uniform-policy ties. The scan found zero recorded quote slots excluded by the resource mask, zero invalid recorded quote prices and zero rows with no eligible slots across 10,555,872 training and 427,800 validation quote rows. These are conditional metrics for the eight quote classes. The single-threaded scan completed in 30.62 seconds with a peak RSS of 154,996 KiB.
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python \
   imitation_learning/experiments/quote_baseline.py --data-dir augmented_data
 ```
 
@@ -99,10 +131,10 @@ Quote masks were applied after fitting. The resource mask requires cash for a bi
 The recent-history tree used 170 iterations and up to 47 leaves per tree, with recent counts and prices added to the history features. It completed in 88.10 seconds, peaked at 3.78 GiB RSS, and serialized to 2.76 MB. Precomputed-feature CPU median and p95 scoring were 3.39 ms and 3.49 ms. [Recent-history metrics](../artifacts/behavior_cloning/trees_recent.json)
 
 ```bash
-.venv/bin/python imitation_learning/experiments/trees.py --mode history \
+uv run python imitation_learning/experiments/trees.py --mode history \
   --train-rows 160000 --gate-take-train-rows 1000000 --iterations 100 \
   --threads 3 --compare-quote-masks --output imitation_learning/artifacts/behavior_cloning/trees_history_scaled.json
-.venv/bin/python imitation_learning/experiments/trees.py --mode recent \
+uv run python imitation_learning/experiments/trees.py --mode recent \
   --train-rows 400000 --gate-take-train-rows 1000000 --iterations 170 --leaves 47 \
   --threads 4 --compare-quote-masks --output imitation_learning/artifacts/behavior_cloning/trees_recent.json
 ```
@@ -163,20 +195,20 @@ The 16-epoch checkpoint assigned an expected sampled take rate of 9.39% on the s
 For the width-96 checkpoint, the expected sampled take rate was 9.32% against 9.18% observed. Take Brier score was .06517 and take ECE was 0.14 percentage points. The .22 threshold and +.50 offset maximize the tuning objective on their respective grids. Their assessment F1 gains accompany take rates about six to seven percentage points above the recordings. [Width-96 decision results](../artifacts/behavior_cloning/decision_wide.json)
 
 ```bash
-.venv/bin/python imitation_learning/experiments/neural.py --device cuda --threads 2 \
+uv run python imitation_learning/experiments/neural.py --device cuda --threads 2 \
   --batch-size 1024 --shard-window 4 --epochs 5 --history --relative-prices \
   --paired --spread-mask --latency --checkpoint /tmp/neural_figgie_policy.pt
-.venv/bin/python imitation_learning/experiments/neural.py --device cuda --threads 2 \
+uv run python imitation_learning/experiments/neural.py --device cuda --threads 2 \
   --batch-size 1024 --shard-window 4 --epochs 16 --history --relative-prices \
   --paired --spread-mask --cache-features --cosine-lr --latency \
   --checkpoint imitation_learning/artifacts/behavior_cloning/neural_policy.pt
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python \
   imitation_learning/experiments/decision_thresholds.py /tmp/neural_figgie_policy.pt \
   --output imitation_learning/artifacts/behavior_cloning/decision_five_epochs.json
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python \
   imitation_learning/experiments/decision_thresholds.py imitation_learning/artifacts/behavior_cloning/neural_policy.pt \
   --output imitation_learning/artifacts/behavior_cloning/decision_sixteen_epochs.json
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python \
   imitation_learning/experiments/decision_thresholds.py imitation_learning/artifacts/behavior_cloning/neural_wide_policy.pt \
   --output imitation_learning/artifacts/behavior_cloning/decision_wide.json
 ```
@@ -204,14 +236,64 @@ The four variants reproduced the same take conditional NLL of .461375, take cond
 The same take probabilities give take conditional NLL .44484, conditional accuracy .78106, take AP .42369 and expected sampled take rate 9.34% across all width-96 variants. The 50/50 blend moved predicted argmax takes from 6.42% to 7.10% of validation rows. CPU paired inference uses higher precision for probability scoring and may differ slightly from the GPU epoch logs. [Paired width-96 validation metrics](../artifacts/behavior_cloning/decision_hybrid_wide.json)
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python \
   imitation_learning/experiments/decision_hybrid.py \
   imitation_learning/artifacts/behavior_cloning/neural_policy.pt \
   imitation_learning/artifacts/behavior_cloning/trees_recent_validation.npz \
   --output imitation_learning/artifacts/behavior_cloning/decision_hybrid_sixteen_epochs.json
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python \
   imitation_learning/experiments/decision_hybrid.py \
   imitation_learning/artifacts/behavior_cloning/neural_wide_policy.pt \
   imitation_learning/artifacts/behavior_cloning/trees_recent_validation.npz \
   --output imitation_learning/artifacts/behavior_cloning/decision_hybrid_wide.json
 ```
+
+## Goal-suit prediction
+
+Single depth-8 trees compared a bot's current hand, hand with a market snapshot, and hand with public market history. The 1,024-file run used seed 42, with 73,541 action rows across 205 held-out games. Each cell shows accuracy and log loss.
+
+| Inputs | Early | Middle | Late | All |
+| --- | ---: | ---: | ---: | ---: |
+| Hand | 32.5% / 1.404 | 34.3% / 1.406 | 40.3% / 1.341 | 36.5% / 1.377 |
+| Hand and snapshot | 32.8% / 1.441 | 61.7% / 0.957 | 79.9% / 0.499 | 62.3% / 0.879 |
+| Hand and history | 33.0% / 1.436 | 64.1% / 0.883 | 87.6% / 0.351 | 66.5% / 0.791 |
+
+The recording-based models show mid- and late-round predictive signal. The sandbox draws its payout target independently, so this result concerns the recorded rounds. Each row is a recorded bot decision and the scores weight those decisions equally.
+
+[Script](goal_suit_ablation.py) · [256-file pilot](../artifacts/behavior_cloning/goal_suit_ablation.csv) · [1,024-file history comparison](../artifacts/behavior_cloning/goal_suit_ablation_1024.csv) · [1,024-file snapshot comparison](../artifacts/behavior_cloning/goal_suit_snapshot_1024.csv)
+
+## Quote-price diagnostic
+
+Conditioned on the actual quoted suit and side, the sandbox default had 2.60 chips mean absolute error across 66,874 quotes from 205 held-out games. Asks were 2.68 chips too cheap on average. The error was concentrated in quotes on an empty side of the book, where mean absolute error was 4.04 chips. A depth-8 regression tree with price clipping against the opposite quote reduced this error to 1.92 chips and overall error to 1.32 chips. This isolates pricing error while holding action selection fixed.
+
+[Script](quote_price_gap.py) · [Held-out pricing results](../artifacts/behavior_cloning/quote_price_gap_1024.json)
+
+## Sandbox trade margins
+
+The frozen opponent sampler ran in-process on CPU. A 64-round pilot selected a two-chip minimum edge for the inventory policy. On 256 fresh seeds, the change gained +0.13 target-averaged chips per round against unmodified inventory, with a paired 95% interval of −1.21 to +1.47. The learned `profit-reward-monitor-best.pt` checkpoint averaged +9.09 realized chips per round and gained +2.85 against inventory, with a paired 95% interval of −1.11 to +6.82.
+
+[Script](sandbox_trade_thresholds.py) · [Pilot](../artifacts/strategy_rl/trade-thresholds-pilot.json) · [Confirmation](../artifacts/strategy_rl/trade-thresholds-confirmation.json)
+
+On a separate 512-round block, the learned checkpoint averaged +3.54 target-averaged chips and −1.37 realized chips per round. The paired target-averaged lead over inventory was +0.25 chips, with a 95% interval of −0.40 to +0.89. Using previous asks to constrain the inventory estimator also produced an inconclusive result on 128 rounds. [Checkpoint holdout](../artifacts/strategy_rl/trade-policy-holdout.json) · [Inventory quote constraints](../artifacts/strategy_rl/trade-quote-bounds.json)
+
+## Sandbox passive quoting
+
+An experimental adapter keeps the inventory policy's taker logic and posts a passive quote when passing if its estimated gain on fill exceeds 0.5 chips. On 256 fresh seeds, the strategy averaged +17.85 realized chips per round and beat take-only inventory by +9.73 chips, with a paired 95% interval of +5.19 to +14.28. Its target-averaged paired lead was +9.78 chips. The adapter uses public observations to choose prices and the sandbox quote method to place orders.
+
+[Script](sandbox_trade_thresholds.py) · [Maker pilot](../artifacts/strategy_rl/trade-maker-pilot.json) · [Maker confirmation](../artifacts/strategy_rl/trade-maker-confirmation.json)
+
+On another 128 paired rounds, replacing the opponent's initial quote prices with the fitted tree still gave the maker a +7.44-chip target-averaged lead over inventory, with a 95% interval of +6.08 to +8.79. The realized lead was +6.26 chips, with a 95% interval of −0.14 to +12.65. Opponent action selection, book clearing, and settlement follow the sandbox in both pricing regimes.
+
+[Pricing stress test](sandbox_quote_price_stress.py) · [Maker stress results](../artifacts/strategy_rl/sandbox_quote_price_stress_128_maker.json)
+
+### Fitting the passive policy
+
+The CPU search compared six combinations of minimum quote edge and empty-book bid and ask. It selected by the smaller of the two mean target-averaged gains over the original maker under default and fitted opponent prices. It used 96 fitting seeds immediately before seed 86000 and 128 fresh holdout seeds starting at 86000. The original 0.5-chip edge, 4-chip bid, and 10-chip ask won selection. Its realized holdout means were +11.13 chips per round at default prices and +11.34 at fitted prices. Both approximate realized confidence intervals crossed zero.
+
+```sh
+uv run python -m imitation_learning.experiments.sandbox_quote_price_stress \
+  --fit-rounds 96 --rounds 128 --seed 86000 \
+  --output imitation_learning/artifacts/strategy_rl/maker-training-86000.json
+```
+
+[Fitting report](../artifacts/strategy_rl/maker-training-86000.json) · [Fitting and holdout plot](../artifacts/strategy_rl/maker-training-86000.png)

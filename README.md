@@ -1,81 +1,74 @@
-# Figgie Bot
+# Figgie Bot · Learning to trade from recorded games
 
-**A real-time trading bot for Figgie, with Bayesian and LLM-based strategies.**
+In [Figgie](https://www.figgie.com/how-to-play.html), players trade cards before they know which suit will pay out. Can a bot learn when to accept a trade, post its own price, or wait?
 
-Figgie is a multiplayer card-trading game where players infer hidden card values from their hands and public trades. This project connects the browser game to Python strategies, turning live market events into trading decisions.
+**The trained strategy earned 25.38 chips per simulated round**, compared with 10.99 for a rule-based market maker.
 
-[Strategies](strategies/README.md) · [Operating guide](docs/usage.md) · [Local model setup](docs/local-model.md)
-
-## What was built
-
-- **Live game integration:** a Chrome extension captures market events, builds state snapshots, and submits orders through the game client.
-- **Cancellable strategy execution:** a local Python server stops obsolete computations when the market changes and preserves strategy state through validated checkpoints.
-- **Bayesian inference:** tracks 12 possible deck configurations and samples opponent hands to value trades by expected end-of-round payout.
-- **LLM decisions:** supports structured trading actions through OpenAI or a persistent local llama.cpp server.
-- **Execution controls:** dry-run mode, quote validation, and paced order submission help inspect decisions before enabling live trading.
-
-**Stack:** Python · JavaScript · Chrome Extensions · Pydantic · NumPy · SciPy
+[How it works](#how-it-works) · [Results](#results) · [Training plots](#training-plots) · [Experiments](#experiments) · [Run locally](#run-locally)
 
 ## How it works
 
-```mermaid
-flowchart LR
-    G[Figgie game] -->|Market events| E[Chrome extension]
-    E -->|State snapshot| S[Local Python server]
-    S --> P[Strategy worker]
-    P -->|Validated actions| E
-    E -->|Orders in live mode| G
-```
+I recorded games against Figgie’s Hard bots and trained a neural network to imitate their moves. That gave me three opponents to practice against. A second network learned a trading strategy using **Proximal Policy Optimization (PPO)**, a reinforcement learning method.
 
-Strategies receive typed, immutable market state and return buy, sell, quote, or cancel actions. New market updates cancel outdated work; only current, valid decisions commit changes to the strategy's saved state.
+![Recorded games become 1.45 million training examples. A shared neural network imitates three opponents in each of 25 parallel games. A second network learns to choose trades and estimate future reward.](docs/maker-ppo.png)
 
-## Strategies
+A **maker** posts a price and waits for someone to accept it. A **taker** accepts a price already on the table. The trading network starts with a preference for the rule-based maker’s move and learns when to choose differently. It can also pass.
 
-| Strategy | Approach |
-| :--- | :--- |
-| [Observe](strategies/observe.py) | Default; records market state without trading. |
-| [Threshold](strategies/simple.py) | Simple baseline: buy offers ≤ 3 chips, sell into bids ≥ 10. |
-| [Bayesian](strategies/bayesian_strat.py) | Updates beliefs from trade history and evaluates expected payout. |
-| [Model-driven](strategies/agentic.py) | Requests one structured decision per snapshot from a hosted or local LLM. |
+[Game recorder](imitation_learning/data_collection/README.md) · [Opponent network](imitation_learning/experiments/neural.py) · [Trading network](strategies/profit_policy.py) · [Browser integration](docs/usage.md)
 
-This is an experimental platform; trading performance has not been benchmarked. The Bayesian strategy uses a simplified opponent price model, and slow model responses can become obsolete before execution.
+## Results
 
-## Run the project
+Each strategy played the same 256 simulated starting scenarios twice. We changed how opponents set the **first price** when a suit had no bid or no asking price. Would the strategy still earn more if opponents priced cards differently?
 
-Requires [uv](https://docs.astral.sh/uv/), Python 3.10+, and Chrome/Chromium. From the repository root:
+| How opponents set the first price | Rule-based maker | Trained maker | Extra chips per round |
+| --- | ---: | ---: | ---: |
+| Use the simulator’s built-in rules | +10.99 | **+25.38** | **+14.39** |
+| Use a price model trained on recorded quotes | +6.23 | **+20.12** | **+13.89** |
+
+The table shows average profit in chips per round after settlement. The simulator uses a simplified deck and payout system. Performance against live Hard bots remains unmeasured. [Paired results and confidence intervals](imitation_learning/artifacts/strategy_rl/maker-ppo-holdout.json)
+
+## Training plots
+
+The strategy above trained for **15,000 rounds across 150 updates**. Start with the profit plot at the top left. The last plot, “Paired validation profit,” checks the trained strategy against the original trading rules on separate rounds. Higher profit is better.
+
+![Trading profit, learning diagnostics, reward per decision and comparison with the rule-based maker over 150 updates](imitation_learning/artifacts/strategy_rl/maker-ppo-training.png)
+
+<details>
+<summary>Longer training runs · 250 and 1,000 updates</summary>
+
+These plots track training progress. The results table uses the 150-update model.
+
+![Maker training through update 250](imitation_learning/artifacts/strategy_rl/maker-ppo-250-training.png)
+
+![Maker training through update 1,000](imitation_learning/artifacts/strategy_rl/maker-ppo-1000-training.png)
+
+</details>
+
+[Training and evaluation guide](imitation_learning/README.md)
+
+## Experiments
+
+| Order | Experiment | What we learned |
+| --- | --- | --- |
+| 01 | [Price rules, Bayesian estimates and language models](imitation_learning/experiments/README.md#01-live-strategy-baselines) | Connected Python strategies to a live game. |
+| 02 | [Decision trees, neural networks and a Transformer](imitation_learning/experiments/README.md#02-action-prediction-and-more-data) | Trading history helped predict the next move, though individual quotes were hard to predict. |
+| 03 | [Goal-suit prediction](imitation_learning/experiments/README.md#03-goal-suit-prediction) | A later ablation found **88% late-round accuracy** with public history. |
+| 04 | [Testing the imitation bots](imitation_learning/experiments/README.md#04-opponent-model-selection-and-audit) | On recorded validation turns, the model accepted offers 9.34% of the time. The bots did so 9.21% of the time. |
+| 05 | [Learning when to accept trades](imitation_learning/experiments/README.md#05-take-only-strategy-learning) | Changing the reward gave little evidence of an advantage over a simple card valuation rule. |
+| 06 | [Posting our own prices](imitation_learning/experiments/README.md#06-passive-quoting-and-pricing) | Posting prices earned 9.73 more chips per round than only accepting trades in a separate simulation. |
+| 07 | [Maker PPO](imitation_learning/experiments/README.md#07-maker-ppo) | The trained strategy earned more than the fixed trading rules in both pricing tests. |
+
+[Full experiment log, scripts, and metrics](imitation_learning/experiments/README.md)
+
+## Run locally
+
+Install [uv](https://docs.astral.sh/uv/) and use Python 3.10+ and Chrome or Chromium.
 
 ```bash
 uv sync
-uv run python -m figgie_bot
-```
-
-1. Open `chrome://extensions`, enable **Developer mode**, and select **Load unpacked** → this repository's `browser/` directory.
-2. Open [Figgie](https://www.figgie.com/play/) and enter a private game with bots. Keep the Python server running; the extension connects automatically during an active round.
-3. Start in **Dry run** to inspect decisions. The default strategy never trades; select a strategy to generate orders:
-
-```bash
 uv run python -m figgie_bot --strategy strategies/simple.py
 ```
 
-Stop the existing server before changing strategies. Uncheck **Dry run** only when ready to submit live orders. See the [operating guide](docs/usage.md) for custom strategies, recordings, and troubleshooting, or the [local model guide](docs/local-model.md) for GPU inference setup.
+Load `browser/` as an unpacked extension in `chrome://extensions`. Open a private Figgie game with bots and leave **Dry run** enabled to inspect decisions.
 
-## Train in the trading sandbox
-
-The research workspace contains data preparation, imitation experiments, the frozen-opponent server, and strategy training. Checkpoints, plots, and experiment results live alongside it. See the [training and evaluation guide](imitation_learning/README.md).
-
-## Code and tests
-
-| Location | Purpose |
-| :--- | :--- |
-| [figgie_bot/](figgie_bot/) | Typed state/actions, local server, and strategy worker. |
-| [browser/](browser/) | Game adapter, extension relay, and execution controls. |
-| [strategies/](strategies/) | Trading strategies and their configuration. |
-| [imitation_learning/](imitation_learning/) | Data preparation, experiments, trading sandbox, training, and artifacts. |
-| [tests/](tests/) | Worker/server tests and simulated browser integration tests. |
-| [Protocol reference](docs/protocol.md) | Game events and order message formats. |
-
-```bash
-uv run python -m unittest discover -s tests -v
-```
-
-See [browser test instructions](tests/browser/README.md) for adapter and relay checks. These simulate the game; they do not verify live Chrome permissions or network transport.
+[Operating guide](docs/usage.md) · [Strategies and PPO checkpoint setup](strategies/README.md) · [Local LLM setup](docs/local-model.md) · [Tests](tests/browser/README.md)

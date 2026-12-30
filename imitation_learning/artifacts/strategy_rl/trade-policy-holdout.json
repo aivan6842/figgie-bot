@@ -1,0 +1,100 @@
+{
+  "seed": 75000,
+  "rounds": 512,
+  "policy": "/home/alex/Desktop/figgie-bot/imitation_learning/artifacts/strategy_rl/profit-reward-monitor-best.pt",
+  "results": {
+    "inventory": {
+      "realized": [
+        -2.6328125,
+        [
+          -8.696743464722186,
+          3.431118464722185
+        ]
+      ],
+      "expected": [
+        3.2874348958333304,
+        [
+          2.5316517991008682,
+          4.0432179925657925
+        ]
+      ],
+      "takes": 7.296875,
+      "realized_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "learned": {
+      "realized": [
+        -1.365234375,
+        [
+          -7.503963322148278,
+          4.773494572148278
+        ]
+      ],
+      "expected": [
+        3.53548177083333,
+        [
+          2.7733878754364363,
+          4.297575666230224
+        ]
+      ],
+      "takes": 7.5859375,
+      "realized_vs_inventory": {
+        "mean_difference": 1.267578125,
+        "approximate_ci95": [
+          -1.1024702390910122,
+          3.637626489091012
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.24804687499999964,
+        "approximate_ci95": [
+          -0.39519589379838427,
+          0.8912896437983836
+        ]
+      }
+    },
+    "margin_0": {
+      "realized": [
+        -2.6328125,
+        [
+          -8.696743464722186,
+          3.431118464722185
+        ]
+      ],
+      "expected": [
+        3.2874348958333304,
+        [
+          2.5316517991008682,
+          4.0432179925657925
+        ]
+      ],
+      "takes": 7.296875,
+      "realized_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      }
+    }
+  }
+}

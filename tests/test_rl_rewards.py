@@ -1,8 +1,9 @@
 from unittest import TestCase
 
-from imitation_learning.strategy_rl.environment import REWARD_MODES, TradingEnvironment
+from imitation_learning.strategy_rl.environment import ANTE, REWARD_MODES, STARTING_CASH, Order, TradingEnvironment
 from imitation_learning.strategy_rl.evaluate import price_action
-from imitation_learning.strategy_rl.train import advance
+from imitation_learning.strategy_rl.train import advance, step_action
+from strategies.maker_policy import QUOTE_START, quote_prices
 
 
 class RewardTests(TestCase):
@@ -42,3 +43,22 @@ class RewardTests(TestCase):
         self.assertIsNotNone(profit)
         self.assertIsNone(env.realized_profit)
         self.assertNotEqual(reward, profit)
+
+    def test_passive_fill_changes_cash_inventory_and_round_reward(self):
+        def take_learner_bid(observation, _):
+            if observation.owners[0] == 0 and observation.legal[1]:
+                return Order("take", 0)
+            return None
+
+        env = TradingEnvironment(take_learner_bid, horizon=2, reward_mode="dense")
+        initial = env.reset(seed=0)
+        bid = quote_prices(initial)[0]
+        after, reward, done = step_action(env, initial, QUOTE_START)
+        self.assertFalse(done)
+        self.assertEqual(after.cash, STARTING_CASH - ANTE - bid)
+        self.assertEqual(after.hand[0], initial.hand[0] + 1)
+        self.assertEqual(after.prior_actions[-1].maker, 0)
+        expected = env._expected_profit()
+        _, terminal_reward, done = step_action(env, after, 0)
+        self.assertTrue(done)
+        self.assertAlmostEqual(reward + terminal_reward, expected)

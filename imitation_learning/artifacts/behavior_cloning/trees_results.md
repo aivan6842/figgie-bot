@@ -14,10 +14,10 @@ History reduced joint NLL by 0.0399 and raised quote-slot accuracy by 1.44 perce
 Commands from the repository root
 
 ```sh
-/usr/bin/time -v .venv/bin/python imitation_learning/experiments/trees.py \
+/usr/bin/time -v uv run python imitation_learning/experiments/trees.py \
   --mode snapshot --train-rows 40000 --iterations 100 --threads 4 \
   --output imitation_learning/artifacts/behavior_cloning/trees_snapshot.json
-/usr/bin/time -v .venv/bin/python imitation_learning/experiments/trees.py \
+/usr/bin/time -v uv run python imitation_learning/experiments/trees.py \
   --mode history --train-rows 40000 --iterations 100 --threads 4 \
   --output imitation_learning/artifacts/behavior_cloning/trees_history.json
 ```
@@ -39,7 +39,7 @@ The same fitted history model scored all three quote policies. The quote probabi
 The original history result reproduced exactly. The resource mask accounts for almost all of the improvement in joint NLL from masking. Both masked policies had slightly lower macro F1. The comparison took 19.58 seconds elapsed and peaked at 934 MiB RSS with three threads. The serialized model bundle was 1,098,713 bytes. For 256 validation rows with precomputed features, single-thread CPU scoring had a median of 2.21 ms and p95 of 2.53 ms.
 
 ```sh
-/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
+/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' uv run python \
   imitation_learning/experiments/trees.py --mode history --train-rows 40000 \
   --iterations 100 --threads 3 --compare-quote-masks \
   --output imitation_learning/artifacts/behavior_cloning/trees_history_masks.json
@@ -58,7 +58,7 @@ The larger take run preserves the exact quote sample and fits the gate and take 
 With the same unmasked quote head, a fourfold increase in gate and take training rows improved take AP by 0.01953 and lowered take-slot NLL by 0.05629. Elapsed time was 24.16 seconds and peak RSS was 958 MiB. Serialized model size was 1,098,905 bytes, with median single-score latency of 2.22 ms and p95 of 2.47 ms on precomputed features.
 
 ```sh
-/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
+/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' uv run python \
   imitation_learning/experiments/trees.py --mode history --train-rows 40000 \
   --gate-take-train-rows 160000 --iterations 100 --threads 3 --compare-quote-masks \
   --output imitation_learning/artifacts/behavior_cloning/trees_history_more_takes.json
@@ -77,7 +77,7 @@ The largest tree run uses 1,000,376 original actions across 2,741 rounds for the
 This produced the best unmasked joint macro F1 and lowest joint NLL of the tested tree checkpoints. The added resource and spread rules reduced joint NLL by another 0.00393. Elapsed time was 40.75 seconds and peak RSS was 1.84 GiB. The serialized bundle was 1,098,905 bytes. On one CPU thread, model scoring on precomputed features took a median of 2.34 ms and p95 of 2.87 ms.
 
 ```sh
-/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
+/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' uv run python \
   imitation_learning/experiments/trees.py --mode history --train-rows 160000 \
   --gate-take-train-rows 1000000 --iterations 100 --threads 3 --compare-quote-masks \
   --output imitation_learning/artifacts/behavior_cloning/trees_history_scaled.json
@@ -96,7 +96,7 @@ This run keeps the 1,000,376 original gate/take actions and enlarges the quote s
 All variants assigned positive probability to every recorded target. The unmasked quote NLL is close to the historical Transformer’s displayed 1.6218, and the resource mask reduces it to 1.61975. The historical Transformer’s best saved joint NLL is 1.7327. The recent-history comparison bundles the sample increase, the new features, and the stronger boosting settings in one run. Elapsed time was 88.10 seconds and peak RSS was 3.78 GiB using four threads. The three tree ensembles occupy 2,759,611 serialized bytes. With precomputed features and one thread, median scoring latency was 3.39 ms and p95 was 3.49 ms.
 
 ```sh
-/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
+/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' uv run python \
   imitation_learning/experiments/trees.py --mode recent --train-rows 400000 \
   --gate-take-train-rows 1000000 --iterations 170 --leaves 47 --threads 4 \
   --compare-quote-masks --output imitation_learning/artifacts/behavior_cloning/trees_recent.json
@@ -107,7 +107,7 @@ All variants assigned positive probability to every recorded target. The unmaske
 The export repeats the quote-focused fit with the same seed and settings. The NPZ contains Unicode `game_id`, integer `round_id`, `seq_id`, and the notebook-ordered 16-class `target`, sorted by shard and then by game/round/sequence. It contains masked and unmasked quote distributions as `quote_probs` and `quote_probs_unmasked`, plus `take_probs`, `take_probability`, and `take_probability_unmasked`. The masked quote and gate values use the cash, inventory and spread policy. If the gate assigns zero probability to taking because no takes are legal, the conditional take row contains eight zeros. The pickle bundle stores the three fitted estimators, feature mode, slots, and class names for reuse with `trees.py`.
 
 ```sh
-/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' .venv/bin/python \
+/usr/bin/time -f 'elapsed %e s, peak RSS %M KiB' uv run python \
   imitation_learning/experiments/trees.py --mode recent --train-rows 400000 \
   --gate-take-train-rows 1000000 --iterations 170 --leaves 47 --threads 4 \
   --compare-quote-masks \

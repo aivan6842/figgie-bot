@@ -1,0 +1,131 @@
+{
+  "seed": 74000,
+  "rounds": 128,
+  "policy": "/home/alex/Desktop/figgie-bot/imitation_learning/artifacts/strategy_rl/profit-reward-monitor-best.pt",
+  "results": {
+    "inventory": {
+      "realized": [
+        2.953125,
+        [
+          -8.981706536762493,
+          14.887956536762493
+        ]
+      ],
+      "expected": [
+        3.3300781249999973,
+        [
+          1.7373324655111995,
+          4.922823784488795
+        ]
+      ],
+      "takes": 7.09375,
+      "realized_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.0,
+        "approximate_ci95": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "learned": {
+      "realized": [
+        3.109375,
+        [
+          -8.813200990732797,
+          15.031950990732797
+        ]
+      ],
+      "expected": [
+        3.3528645833333304,
+        [
+          1.8767533088254444,
+          4.8289758578412165
+        ]
+      ],
+      "takes": 7.5625,
+      "realized_vs_inventory": {
+        "mean_difference": 0.15625,
+        "approximate_ci95": [
+          -3.65836748831846,
+          3.97086748831846
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": 0.02278645833333326,
+        "approximate_ci95": [
+          -1.2576075830108941,
+          1.3031804996775607
+        ]
+      }
+    },
+    "margin_2": {
+      "realized": [
+        -0.1953125,
+        [
+          -11.222114133675285,
+          10.831489133675285
+        ]
+      ],
+      "expected": [
+        3.1054687499999987,
+        [
+          1.2275561649208437,
+          4.983381335079153
+        ]
+      ],
+      "takes": 5.234375,
+      "realized_vs_inventory": {
+        "mean_difference": -3.1484375,
+        "approximate_ci95": [
+          -10.231754537859278,
+          3.9348795378592767
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": -0.22460937499999883,
+        "approximate_ci95": [
+          -2.153357226818947,
+          1.7041384768189494
+        ]
+      }
+    },
+    "quote_bounds": {
+      "realized": [
+        2.28125,
+        [
+          -9.685972795803115,
+          14.248472795803115
+        ]
+      ],
+      "expected": [
+        3.103515624999997,
+        [
+          1.6990056787161463,
+          4.508025571283848
+        ]
+      ],
+      "takes": 7.3828125,
+      "realized_vs_inventory": {
+        "mean_difference": -0.671875,
+        "approximate_ci95": [
+          -3.6691989576924753,
+          2.3254489576924753
+        ]
+      },
+      "expected_vs_inventory": {
+        "mean_difference": -0.22656250000000033,
+        "approximate_ci95": [
+          -1.0859186937713992,
+          0.6327936937713985
+        ]
+      }
+    }
+  }
+}

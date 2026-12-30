@@ -61,8 +61,8 @@ The four-worker live test saved eight rounds with complete reveals using **End R
 Stop collection before deleting files. Preview the cleanup first, then add `--delete` to remove the listed files permanently.
 
 ```bash
-python3 imitation_learning/data_collection/clean_incomplete.py
-python3 imitation_learning/data_collection/clean_incomplete.py --delete
+uv run python imitation_learning/data_collection/clean_incomplete.py
+uv run python imitation_learning/data_collection/clean_incomplete.py --delete
 ```
 
 Use `--data-dir PATH` for recordings stored outside the repository’s `data/` directory. The script checks for an `onRoundEnded` entry with complete starting and final hands for all three bots. It skips unreadable and unrecognized files.

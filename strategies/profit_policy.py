@@ -24,6 +24,21 @@ class ActorCritic(nn.Module):
         return Categorical(logits=logits), self.critic(hidden).squeeze(-1)
 
 
+class MakerActorCritic(ActorCritic):
+    """Learn policy residuals around the maker's one-hot action prior."""
+
+    def __init__(self, input_size, action_count):
+        super().__init__(input_size, action_count)
+        nn.init.zeros_(self.actor.weight)
+        nn.init.zeros_(self.actor.bias)
+
+    def forward(self, features, legal):
+        hidden = self.body(features)
+        prior = features[:, -self.actor.out_features:]
+        logits = (self.actor(hidden) + 5.0 * prior).masked_fill(~legal, -torch.inf)
+        return Categorical(logits=logits), self.critic(hidden).squeeze(-1)
+
+
 def profit_priors(observations, device):
     return torch.as_tensor(
         np.stack([inventory_edges(observation) for observation in observations]),
