@@ -16,26 +16,26 @@ from imitation_learning.strategy_rl.train import learner_inputs
 from strategies.maker_policy import ACTION_COUNT, PRICE_OFFSETS, QUOTE_START, quote_prices
 from strategies.profit_policy import MakerActorCritic
 
-CPU = torch.device("cpu")
-
-
 @lru_cache(maxsize=1)
-def load_policy(path):
+def load_policy(path, device):
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("--device cuda requires CUDA to be available to PyTorch")
     torch.set_num_threads(1)
-    checkpoint = torch.load(path, map_location=CPU, weights_only=True)
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     if checkpoint["args"].get("algorithm", "ppo") != "ppo" or not checkpoint["args"].get("maker"):
         raise ValueError("FIGGIE_PPO_CHECKPOINT must point to a quote-capable PPO checkpoint")
     weights = checkpoint["policy"]
     model = MakerActorCritic(weights["body.0.weight"].shape[1], ACTION_COUNT)
     model.load_state_dict(weights)
-    return model.eval(), SimpleNamespace(**checkpoint["feature_configuration"])
+    return model.to(device).eval(), SimpleNamespace(**checkpoint["feature_configuration"])
 
 
 class Strategy(BaseStrategy):
     def initialize(self, initial_state):
         configured = os.environ.get("FIGGIE_PPO_CHECKPOINT")
         self.path = Path(configured).expanduser().resolve() if configured else STRATEGY_ARTIFACTS / "maker-ppo.pt"
-        load_policy(self.path)
+        self.device = torch.device(os.environ.get("FIGGIE_DEVICE", "cpu"))
+        load_policy(self.path, self.device)
         self.trades = ()
         self.history_gap = False
 
@@ -60,9 +60,9 @@ class Strategy(BaseStrategy):
         self.trades = recent[:new] + self.trades
 
         observation = from_market_state(state, newest_first_trades=self.trades)
-        model, configuration = load_policy(self.path)
+        model, configuration = load_policy(self.path, self.device)
         with torch.inference_mode():
-            features, legal = learner_inputs([observation], configuration, CPU, maker=True)
+            features, legal = learner_inputs([observation], configuration, self.device, maker=True)
             distribution, _ = model(features, legal)
             action = distribution.logits.argmax(dim=-1).item()
         if action == PASS:

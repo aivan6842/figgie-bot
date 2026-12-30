@@ -94,13 +94,13 @@ In 512 paired rounds against the frozen opponent, inventory averaged +2.04 targe
 
 ### PPO with passive quotes
 
-With the opponent server running, start quote-capable PPO from the repository root.
+With the opponent server running, start quote-capable PPO from the repository root. This example saves a new run with a `-new` suffix. The evaluation commands below use the deployed checkpoint.
 
 ```sh
 QT_API=PySide6 MPLBACKEND=QtAgg uv run --with pyside6-essentials \
   python -m imitation_learning.strategy_rl.train --maker --envs 25 --device cuda \
-  --steps 96 --updates 150 --reward-mode dense --reward-scale 10 \
-  --checkpoint imitation_learning/artifacts/strategy_rl/maker-ppo.pt
+  --steps 96 --updates 1000 --reward-mode dense --reward-scale 10 \
+  --checkpoint imitation_learning/artifacts/strategy_rl/maker-ppo-1000-new.pt
 ```
 
 The policy can pass, take an open quote, or post a bid or ask at one of three price offsets. It masks unavailable actions and starts from the inventory-based maker, which takes a positive edge or posts a quote when the estimated gain on a fill exceeds 0.5 chips. PPO learns when to override that choice. The simulator applies actual cash and inventory changes when an opponent fills the learner's order. Dense training rewards track changes in cash plus target-averaged settlement value, and sum to the round's target-averaged profit. The plot includes realized rollout profit, quote action rate, and paired validation profit against the original maker. `--no-plot-window` saves a PNG on headless machines.
@@ -109,10 +109,10 @@ The trainer saves a `-best` checkpoint when a validation policy beats the maker 
 
 ```sh
 uv run python -m imitation_learning.strategy_rl.evaluate \
-  imitation_learning/artifacts/strategy_rl/maker-ppo.pt --rounds 1024 --seed 500000
+  imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt --rounds 1024 --seed 500000
 
 uv run python -m imitation_learning.experiments.sandbox_quote_price_stress \
-  --policy imitation_learning/artifacts/strategy_rl/maker-ppo.pt \
+  --policy imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt \
   --rounds 512 --seed 600000 \
   --output imitation_learning/artifacts/strategy_rl/maker-ppo-price-stress.json
 ```

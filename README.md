@@ -2,47 +2,53 @@
 
 In [Figgie](https://www.figgie.com/how-to-play.html), players trade cards before they know which suit will pay out. Can a bot learn when to accept a trade, post its own price, or wait?
 
-**The trained strategy earned 25.38 chips per simulated round**, compared with 10.99 for a rule-based market maker.
+I trained the live strategy for **1,000 updates across 100,000 simulated rounds** against three imitation bots.
 
-[How it works](#how-it-works) · [Results](#results) · [Training plots](#training-plots) · [Experiments](#experiments) · [Run locally](#run-locally)
+[How it works](#how-it-works) · [Results](#results) · [Training plots](#training-plots) · [Experiments](#experiments) · [Live deployment](#live-deployment)
 
 ## How it works
 
-I recorded games against Figgie’s Hard bots and trained a neural network to imitate their moves. That gave me three opponents to practice against. A second network learned a trading strategy using **Proximal Policy Optimization (PPO)**, a reinforcement learning method.
+**Imitation learning.** I collected 1,452,916 training examples from games with Hard bots. Swapping suits and player seats gave me seven variations per example, for **11,623,328 examples** in the Transformer experiments. The final opponent network trained on the original 1.45 million moves. [Dataset breakdown](imitation_learning/experiments/README.md#evaluation)
 
-![Recorded games become 1.45 million training examples. A shared neural network imitates three opponents in each of 25 parallel games. A second network learns to choose trades and estimate future reward.](docs/maker-ppo.png)
+**Why imitate the bots?** My Proximal Policy Optimization (PPO) trainer needs opponents to generate practice games. On each opponent turn, the sampler uses the imitation network’s probabilities to draw a legal move. This lets me run 25 games in parallel with one shared opponent model.
 
-A **maker** posts a price and waits for someone to accept it. A **taker** accepts a price already on the table. The trading network starts with a preference for the rule-based maker’s move and learns when to choose differently. It can also pass.
+![Imitation learning predicts which trade a bot would make. In simulated games, the trading network uses market history, possible prices and a suggested move to choose an action and predict future reward.](docs/maker-ppo.png)
+
+**One trading network, two outputs.** The actor scores moves. It can post a price (make), accept an existing price (take), or pass. The critic estimates the reward still to come. PPO uses that estimate to learn which moves worked better than expected. During live play, only the actor’s scores determine the move.
 
 [Game recorder](imitation_learning/data_collection/README.md) · [Opponent network](imitation_learning/experiments/neural.py) · [Trading network](strategies/profit_policy.py) · [Browser integration](docs/usage.md)
 
+## Live deployment
+
+I trained the strategy on a GPU. The live adapter can run it on a CPU or an NVIDIA GPU. The Chrome extension sends each market update to a local Python worker, which picks the highest-scoring legal move. The three opponents are Figgie’s own Hard bots, so the imitation server can stay offline.
+
+![The live game sends events through Chrome to the local strategy. The strategy returns a decision, and the extension submits orders when live mode is enabled.](docs/live-play.png)
+
+### Run the strategy in a private game
+
+I use the [1,000-update model](imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt) on an NVIDIA GPU. Run these commands from the repository root with [uv](https://docs.astral.sh/uv/). For CPU inference, replace `cuda` with `cpu`.
+
+```bash
+uv sync
+FIGGIE_PPO_CHECKPOINT=imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt \
+  uv run python -m figgie_bot --strategy strategies/maker_ppo.py --device cuda
+```
+
+1. In `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select [browser/](browser/).
+2. Start a private [Figgie game](https://www.figgie.com/play/) with three Hard bots. Leave **Dry run** checked to preview decisions.
+3. Uncheck **Dry run** to submit orders. Each new round or reconnection switches back to preview mode.
+
 ## Results
 
-Each strategy played the same 256 simulated starting scenarios twice. I changed how opponents set the **first price** when a suit had no bid or no asking price. Would the strategy still earn more if opponents priced cards differently?
+The [1,000-update training plot](#training-plots) tracks profit against the rule-based maker during training. I also tested an earlier checkpoint on 256 separate simulated rounds under two pricing rules. [Earlier benchmark and confidence intervals](imitation_learning/experiments/README.md#07-maker-ppo)
 
-| How opponents set the first price | Rule-based maker | Trained maker | Extra chips per round |
-| --- | ---: | ---: | ---: |
-| Use the simulator’s built-in rules | +10.99 | **+25.38** | **+14.39** |
-| Use a price model trained on recorded quotes | +6.23 | **+20.12** | **+13.89** |
-
-The table shows average profit in chips per round after settlement. The simulator uses a simplified deck and payout system. Performance against live Hard bots remains unmeasured. [Paired results and confidence intervals](imitation_learning/artifacts/strategy_rl/maker-ppo-holdout.json)
+The simulator uses a simplified deck and payout system. Performance against live Hard bots remains unmeasured.
 
 ## Training plots
 
-The strategy above trained for **15,000 rounds across 150 updates**. Start with the profit plot at the top left. The last plot, “Paired validation profit,” checks the trained strategy against the original trading rules on separate rounds. Higher profit is better.
-
-![Trading profit, learning diagnostics, reward per decision and comparison with the rule-based maker over 150 updates](imitation_learning/artifacts/strategy_rl/maker-ppo-training.png)
-
-<details>
-<summary>Longer training runs · 250 and 1,000 updates</summary>
-
-These plots track training progress. The results table uses the 150-update model.
-
-![Maker training through update 250](imitation_learning/artifacts/strategy_rl/maker-ppo-250-training.png)
+The top-left plot shows chips earned per round. The final plot compares the learned strategy with the original trading rules on separate validation rounds.
 
 ![Maker training through update 1,000](imitation_learning/artifacts/strategy_rl/maker-ppo-1000-training.png)
-
-</details>
 
 [Training and evaluation guide](imitation_learning/README.md)
 
@@ -59,16 +65,5 @@ These plots track training progress. The results table uses the 150-update model
 | 07 | [Maker PPO](imitation_learning/experiments/README.md#07-maker-ppo) | The trained strategy earned more than the fixed trading rules in both pricing tests. |
 
 [Full experiment log, scripts, and metrics](imitation_learning/experiments/README.md)
-
-## Run locally
-
-Install [uv](https://docs.astral.sh/uv/) and use Python 3.10+ and Chrome or Chromium.
-
-```bash
-uv sync
-uv run python -m figgie_bot --strategy strategies/simple.py
-```
-
-Load `browser/` as an unpacked extension in `chrome://extensions`. Open a private Figgie game with bots and leave **Dry run** enabled to inspect decisions.
 
 [Operating guide](docs/usage.md) · [Strategies and PPO checkpoint setup](strategies/README.md) · [Local LLM setup](docs/local-model.md) · [Tests](tests/browser/README.md)

@@ -25,10 +25,10 @@ Run a sandbox-trained maker checkpoint through the Chrome extension using the lo
 
 ```bash
 FIGGIE_PPO_CHECKPOINT=imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt \
-  uv run python -m figgie_bot --strategy strategies/maker_ppo.py
+  uv run python -m figgie_bot --strategy strategies/maker_ppo.py --device cuda
 ```
 
-Select the checkpoint explicitly with `FIGGIE_PPO_CHECKPOINT`. The default is `imitation_learning/artifacts/strategy_rl/maker-ppo.pt`. The live strategy loads the checkpoint on CPU and uses greedy decisions. Join a private four-player game with three bots and check the proposed actions in **Dry run**. If needed, click **Connect server**. Uncheck **Dry run** to submit orders during the active round.
+Select the checkpoint explicitly with `FIGGIE_PPO_CHECKPOINT`. The default is `imitation_learning/artifacts/strategy_rl/maker-ppo.pt`. The example uses the GPU for inference. Omit `--device cuda` to use the CPU default. Both modes choose the highest-scoring legal action. Join a private four-player game with three bots and check the proposed actions in **Dry run**. If needed, click **Connect server**. Uncheck **Dry run** to submit orders during the active round.
 
 The strategy consumes live snapshots and observed transfers. It pauses for the round if the trade history has a gap or a fill is missing counterparties. The checkpoint was trained with sandbox observations, payout rules, and frozen opponents. Live quote history, settlement, and opponent behavior differ, so sandbox profit is only evidence for sandbox performance.
 

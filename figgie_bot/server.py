@@ -41,12 +41,12 @@ class Cancelled(RuntimeError):
 
 class PythonEngine:
     """Cancel obsolete workers; commit strategy checkpoints only for valid current results."""
-    def __init__(self, strategy, timeout=10, init_timeout=60, model=None, base_url=None):
+    def __init__(self, strategy, timeout=10, init_timeout=60, model=None, base_url=None, device='cpu'):
         self.timeout = timeout
         self.init_timeout = init_timeout
         self.strategy = pathlib.Path(strategy).resolve()
         self.command = [sys.executable, '-u', '-m', 'figgie_bot.worker',
-                        '--strategy', str(self.strategy)]
+                        '--strategy', str(self.strategy), '--device', device]
         if model is not None:
             self.command.extend(['--model', model])
         if base_url is not None:
@@ -342,6 +342,7 @@ def main():
     parser.add_argument('--strategy', type=pathlib.Path, help='Python file defining a Strategy class; default: strategies/observe.py')
     parser.add_argument('--model', help='Model ID or local server alias; selects strategies/agentic.py')
     parser.add_argument('--base-url', help='Use llama.cpp chat completions, e.g. http://127.0.0.1:8080/v1 (no API key)')
+    parser.add_argument('--device', choices=('cpu', 'cuda'), default='cpu', help='Maker PPO inference device (default: cpu)')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--init-timeout', type=float, default=60, help='hard per-game initialization timeout in seconds')
     parser.add_argument('--timeout', type=float, default=10, help='hard computation timeout in seconds')
@@ -370,8 +371,16 @@ def main():
             parser.error('agentic strategy requires OPENAI_API_KEY')
     if not strategy.is_file():
         parser.error(f'Python strategy file not found: {strategy}')
-    engine = PythonEngine(strategy, args.timeout, args.init_timeout, model=args.model, base_url=args.base_url)
+    if args.device == 'cuda':
+        import torch
+
+        if not torch.cuda.is_available():
+            parser.error('--device cuda requires CUDA to be available to PyTorch')
+    engine = PythonEngine(strategy, args.timeout, args.init_timeout, model=args.model, base_url=args.base_url,
+                          device=args.device)
     description = f'Python: {strategy.resolve()}'
+    if args.device == 'cuda':
+        description += '\nDevice: cuda'
     if args.model:
         description += f'\nModel: {args.model}'
         description += f'\nEndpoint: {args.base_url or "https://api.openai.com/v1"}'

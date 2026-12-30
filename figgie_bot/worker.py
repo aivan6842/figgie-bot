@@ -43,7 +43,9 @@ def main():
     parser.add_argument('--strategy', type=pathlib.Path, required=True)
     parser.add_argument('--model')
     parser.add_argument('--base-url')
+    parser.add_argument('--device', choices=('cpu', 'cuda'), default='cpu')
     args = parser.parse_args()
+    os.environ['FIGGIE_DEVICE'] = args.device
     if args.model:
         os.environ['FIGGIE_MODEL'] = args.model
     if args.base_url:
