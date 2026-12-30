@@ -53,7 +53,7 @@ the store retaining its full round history; pruning is not supported.
 Passive quotes do not change beliefs. Completed trade prices use a discrete
 Laplace-shaped likelihood centered on an opponent's initial-hand expected
 per-card payout, mixed with uniform price noise. With unknown aggressor, the
-model mixes the two opponents' price distributions; it excludes our own beliefs
+model mixes the two opponents' price distributions; it excludes my own beliefs
 as independent evidence. This is a conditional price model given the trading
 pair and suit, not a calibrated model of order arrival or quote acceptance.
 It currently omits opponents' bonus valuations and their learning from public
@@ -133,6 +133,6 @@ Completed HTTP responses log `input_tokens`, `cached_tokens`, and
 does not disable prompt caching. Cache hits are not guaranteed: minimum prefix
 length, model support, expiry and routing still apply. GPT-5.6+ requires at
 least 1,024 visible prefix tokens; earlier models' thresholds depend on request
-settings. We do not add padding or historical snapshots solely to meet a
+settings. I do not add padding or historical snapshots solely to meet a
 threshold. Verify actual reuse using `cached_tokens` over successive decisions.
 See https://developers.openai.com/api/docs/guides/prompt-caching.

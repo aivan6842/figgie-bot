@@ -18,7 +18,7 @@ A **maker** posts a price and waits for someone to accept it. A **taker** accept
 
 ## Results
 
-Each strategy played the same 256 simulated starting scenarios twice. We changed how opponents set the **first price** when a suit had no bid or no asking price. Would the strategy still earn more if opponents priced cards differently?
+Each strategy played the same 256 simulated starting scenarios twice. I changed how opponents set the **first price** when a suit had no bid or no asking price. Would the strategy still earn more if opponents priced cards differently?
 
 | How opponents set the first price | Rule-based maker | Trained maker | Extra chips per round |
 | --- | ---: | ---: | ---: |
@@ -48,14 +48,14 @@ These plots track training progress. The results table uses the 150-update model
 
 ## Experiments
 
-| Order | Experiment | What we learned |
+| Order | Experiment | What I learned |
 | --- | --- | --- |
 | 01 | [Price rules, Bayesian estimates and language models](imitation_learning/experiments/README.md#01-live-strategy-baselines) | Connected Python strategies to a live game. |
 | 02 | [Decision trees, neural networks and a Transformer](imitation_learning/experiments/README.md#02-action-prediction-and-more-data) | Trading history helped predict the next move, though individual quotes were hard to predict. |
 | 03 | [Goal-suit prediction](imitation_learning/experiments/README.md#03-goal-suit-prediction) | A later ablation found **88% late-round accuracy** with public history. |
 | 04 | [Testing the imitation bots](imitation_learning/experiments/README.md#04-opponent-model-selection-and-audit) | On recorded validation turns, the model accepted offers 9.34% of the time. The bots did so 9.21% of the time. |
 | 05 | [Learning when to accept trades](imitation_learning/experiments/README.md#05-take-only-strategy-learning) | Changing the reward gave little evidence of an advantage over a simple card valuation rule. |
-| 06 | [Posting our own prices](imitation_learning/experiments/README.md#06-passive-quoting-and-pricing) | Posting prices earned 9.73 more chips per round than only accepting trades in a separate simulation. |
+| 06 | [Posting my own prices](imitation_learning/experiments/README.md#06-passive-quoting-and-pricing) | Posting prices earned 9.73 more chips per round than only accepting trades in a separate simulation. |
 | 07 | [Maker PPO](imitation_learning/experiments/README.md#07-maker-ppo) | The trained strategy earned more than the fixed trading rules in both pricing tests. |
 
 [Full experiment log, scripts, and metrics](imitation_learning/experiments/README.md)
