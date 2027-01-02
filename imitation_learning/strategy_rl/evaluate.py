@@ -9,26 +9,28 @@ import numpy as np
 import torch
 
 from .client import DEFAULT_URL, OpponentClient
-from .environment import ANTE, TradingEnvironment, UNITS_PER_ASSET
+from .environment import ANTE, INITIAL_HAND_SIZE, TradingEnvironment
 from .observation import PASS
 from strategies.maker_policy import QUOTE_START, maker_inputs
-from strategies.profit_policy import ActorCritic, MakerActorCritic, ProfitPolicy, profit_priors
-from .train import learner_inputs, opponent_order, step_action
+from strategies.profit_policy import ActorCritic, checkpoint_maker, ProfitPolicy, profit_priors
+from .train import RULESET, check_ruleset, learner_inputs, opponent_order, step_action
 
 
 def score_round(env, seed, choose_action):
     observation = env.reset(seed=seed)
     takes = 0
+    total_reward = 0.0
     while True:
         action = choose_action(observation)
         takes += PASS < action < QUOTE_START
-        observation, expected, done = step_action(env, observation, action)
+        observation, reward, done = step_action(env, observation, action)
+        total_reward += reward
         if done:
-            return env.realized_profit, expected, takes
+            return env.realized_profit, total_reward, takes
 
 
 def price_action(observation):
-    fair_price = ANTE / UNITS_PER_ASSET
+    fair_price = ANTE / INITIAL_HAND_SIZE
     best_action, best_edge = PASS, 0.0
     for slot, (price, legal) in enumerate(zip(observation.prices, observation.legal[1:])):
         edge = fair_price - price if slot % 2 else price - fair_price
@@ -71,6 +73,12 @@ def main():
     if args.horizon is not None and (not args.inventory or args.horizon < 1):
         parser.error("--horizon requires --inventory and must be positive")
 
+    if args.checkpoint is not None:
+        checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+        try:
+            check_ruleset(checkpoint)
+        except ValueError as exc:
+            parser.error(str(exc))
     torch.set_num_threads(1)
     client = OpponentClient(args.opponent_url)
     configuration = client.configuration()
@@ -83,29 +91,29 @@ def main():
     if args.inventory:
         policy_kind = "inventory"
         policy_action = inventory_action
-        policy_env = TradingEnvironment(opponent, horizon=args.horizon or 24, reward_mode="expected")
+        policy_env = TradingEnvironment(opponent, horizon=args.horizon or 24, reward_mode="realized")
     else:
-        checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
         policy_kind = checkpoint["args"].get("algorithm", "ppo")
         maker = checkpoint["args"].get("maker", False)
         if checkpoint["feature_configuration"] != vars(configuration):
             raise ValueError("Opponent feature configuration differs from the training checkpoint")
 
-        policy_env = TradingEnvironment(opponent, horizon=checkpoint["args"]["horizon"], reward_mode="expected")
+        policy_env = TradingEnvironment(opponent, horizon=checkpoint["args"]["horizon"], reward_mode="realized")
         initial = policy_env.reset(seed=args.seed)
         device = torch.device("cpu")
-        features, legal = learner_inputs([initial], configuration, device, maker)
+        features, legal = learner_inputs([initial], configuration, device, maker, checkpoint["args"].get("architecture", "mlp"))
         if policy_kind == "counterfactual_profit":
             policy = ProfitPolicy(features.shape[1], legal.shape[1], checkpoint["args"]["profit_scale"])
         elif maker:
-            policy = MakerActorCritic(features.shape[1], legal.shape[1])
+            policy = checkpoint_maker(checkpoint, legal.shape[1])
         else:
             policy = ActorCritic(features.shape[1], legal.shape[1])
-        policy.load_state_dict(checkpoint["policy"])
+        if not maker:
+            policy.load_state_dict(checkpoint["policy"])
         policy.eval()
 
         def policy_action(observation):
-            features, legal = learner_inputs([observation], configuration, device, maker)
+            features, legal = learner_inputs([observation], configuration, device, maker, checkpoint["args"].get("architecture", "mlp"))
             if policy_kind == "counterfactual_profit":
                 distribution, _ = policy(features, legal, profit_priors([observation], device))
             else:
@@ -125,38 +133,29 @@ def main():
     if maker:
         policies["maker"] = lambda observation: maker_inputs(observation)[1]
     profits = {name: [] for name in policies}
-    expected_profits = {name: [] for name in policies}
     trade_counts = {name: [] for name in policies}
     with torch.no_grad():
         for seed in range(args.seed, args.seed + args.rounds):
             for name, action in policies.items():
-                profit, expected_profit, takes = score_round(policy_env, seed, action)
+                profit, _, takes = score_round(policy_env, seed, action)
                 profits[name].append(profit)
-                expected_profits[name].append(expected_profit)
                 trade_counts[name].append(takes)
     comparisons = {
         name: paired_comparison(profits["policy"], profits[name])
         for name in policies if name != "policy"
     }
-    expected_comparisons = {
-        name: paired_comparison(expected_profits["policy"], expected_profits[name])
-        for name in comparisons
-    }
     realized_summary = {name: mean_interval(results) for name, results in profits.items()}
-    expected_summary = {name: mean_interval(results) for name, results in expected_profits.items()}
     print(json.dumps({
+        "ruleset": RULESET,
         "rounds": args.rounds,
         "starting_seed": args.seed,
         "policy_kind": "maker_ppo" if maker else policy_kind,
         "policy_action_selection": "sample" if args.sample_policy else "greedy",
         **{f"{name}_mean_profit": mean for name, (mean, _) in realized_summary.items()},
-        "mean_expected_profit": {name: mean for name, (mean, _) in expected_summary.items()},
         "realized_profit_ci95": {name: interval for name, (_, interval) in realized_summary.items()},
-        "expected_profit_ci95": {name: interval for name, (_, interval) in expected_summary.items()},
         "mean_takes": {name: float(np.mean(results)) for name, results in trade_counts.items()},
         "mean_paired_profit_difference": comparisons["random"]["mean_difference"],
         "paired_comparisons": comparisons,
-        "paired_expected_comparisons": expected_comparisons,
     }))
 
 

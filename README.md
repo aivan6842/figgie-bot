@@ -2,7 +2,7 @@
 
 In [Figgie](https://www.figgie.com/how-to-play.html), players trade cards before they know which suit will pay out. Can a bot learn when to accept a trade, post its own price, or wait?
 
-I trained the live strategy for **1,000 updates across 100,000 simulated rounds** against three imitation bots.
+I trained the original strategy for **1,000 updates across 100,000 simulated rounds** against three imitation bots.
 
 [How it works](#how-it-works) · [Results](#results) · [Training plots](#training-plots) · [Experiments](#experiments) · [Live deployment](#live-deployment)
 
@@ -26,11 +26,11 @@ I trained the strategy on a GPU. The live adapter can run it on a CPU or an NVID
 
 ### Run the strategy in a private game
 
-I use the [1,000-update model](imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt) on an NVIDIA GPU. Run these commands from the repository root with [uv](https://docs.astral.sh/uv/). For CPU inference, replace `cuda` with `cpu`.
+First [train a new maker checkpoint](imitation_learning/README.md#ppo-with-passive-quotes) with the corrected rules. Run these commands from the repository root with [uv](https://docs.astral.sh/uv/). For CPU inference, replace `cuda` with `cpu`.
 
 ```bash
 uv sync
-FIGGIE_PPO_CHECKPOINT=imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt \
+FIGGIE_PPO_CHECKPOINT=imitation_learning/artifacts/strategy_rl/maker-ppo-figgie.pt \
   uv run python -m figgie_bot --strategy strategies/maker_ppo.py --device cuda
 ```
 
@@ -42,7 +42,7 @@ FIGGIE_PPO_CHECKPOINT=imitation_learning/artifacts/strategy_rl/maker-ppo-1000.pt
 
 The [1,000-update training plot](#training-plots) tracks profit against the rule-based maker during training. I also tested an earlier checkpoint on 256 separate simulated rounds under two pricing rules. [Earlier benchmark and confidence intervals](imitation_learning/experiments/README.md#07-maker-ppo)
 
-The simulator uses a simplified deck and payout system. Performance against live Hard bots remains unmeasured.
+These historical results used a simplified deck and payout. The corrected simulator uses the standard four-player deal and settlement, with fixed turn order and simulated opponents. Live performance still needs separate evaluation.
 
 ## Training plots
 

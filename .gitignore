@@ -17,3 +17,6 @@ __pycache__/
 # Derived Parquet datasets
 /formatted_data/
 /augmented_data/
+
+# Live PPO checkpoints and private Chromium recordings
+/imitation_learning/artifacts/strategy_rl/live/

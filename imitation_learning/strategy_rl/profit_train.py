@@ -29,7 +29,7 @@ from .training_plot import TrainingPlot
 @torch.no_grad()
 def collect(policy, envs, observations, pool, configuration, device, args, teacher_rate, response_rng):
     features, masks, targets, priors = [], [], [], []
-    profits, expected_profits = [], []
+    profits = []
     model_gains, oracle_gains, take_rates = [], [], []
     for _ in range(args.steps):
         batch, legal = learner_inputs(observations, configuration, device)
@@ -53,9 +53,8 @@ def collect(policy, envs, observations, pool, configuration, device, args, teach
         mix = torch.rand(len(envs), device=device)
         chosen = torch.where(mix < teacher_rate, teacher_action, model_action)
         chosen = torch.where(mix >= 1 - args.explore, random_action, chosen)
-        observations, rewards, finished, realized = zip(*pool.map(advance, envs, chosen.tolist()))
+        observations, _, _, realized = zip(*pool.map(advance, envs, chosen.tolist()))
         profits.extend(profit for profit in realized if profit is not None)
-        expected_profits.extend(reward for reward, done in zip(rewards, finished) if done)
         features.append(batch)
         masks.append(legal)
         targets.append(deltas)
@@ -63,7 +62,7 @@ def collect(policy, envs, observations, pool, configuration, device, args, teach
 
     return (
         observations, torch.cat(features), torch.cat(masks), torch.cat(targets), torch.cat(priors),
-        profits, expected_profits,
+        profits,
         torch.cat(model_gains).mean().item(), torch.cat(oracle_gains).mean().item(),
         torch.cat(take_rates).float().mean().item(),
     )
@@ -95,7 +94,7 @@ def optimize(policy, optimizer, features, legal, targets, priors, args):
 
 
 def validation_round(opponent, horizon, seed, action):
-    env = TradingEnvironment(opponent, horizon=horizon, reward_mode="expected")
+    env = TradingEnvironment(opponent, horizon=horizon, reward_mode="realized")
     return score_round(env, seed, action)
 
 
@@ -110,14 +109,13 @@ def validate(policy, pool, opponent, configuration, args, seeds, baseline):
         return edges.masked_fill(~legal, -torch.inf).argmax(dim=1).item()
 
     play = partial(validation_round, opponent, args.horizon, action=greedy)
-    realized, expected, takes = np.asarray(list(pool.map(play, seeds))).T
-    comparison = paired_comparison(expected, baseline)
+    realized, _, takes = np.asarray(list(pool.map(play, seeds))).T
+    comparison = paired_comparison(realized, baseline)
     return {
         "validation_realized_profit": float(realized.mean()),
-        "validation_expected_profit": float(expected.mean()),
         "validation_inventory_profit": float(baseline.mean()),
-        "validation_expected_lift": comparison["mean_difference"],
-        "validation_expected_lift_ci95": comparison["approximate_ci95"],
+        "validation_realized_lift": comparison["mean_difference"],
+        "validation_realized_lift_ci95": comparison["approximate_ci95"],
         "validation_profitable_round_fraction": float((realized > 0).mean()),
         "validation_mean_takes": float(takes.mean()),
     }
@@ -131,7 +129,7 @@ def train(args, plot):
     configuration = client.configuration()
     opponent = partial(opponent_order, client, configuration)
     envs = [
-        TradingEnvironment(opponent, horizon=args.horizon, reward_mode="expected")
+        TradingEnvironment(opponent, horizon=args.horizon, reward_mode="realized")
         for _ in range(args.envs)
     ]
     seeds = np.random.SeedSequence(args.seed).spawn(args.envs)
@@ -140,7 +138,7 @@ def train(args, plot):
     features, legal = learner_inputs(observations, configuration, device)
     policy = ProfitPolicy(features.shape[1], legal.shape[1], args.profit_scale).to(device)
     optimizer = torch.optim.AdamW(policy.parameters(), lr=args.learning_rate)
-    recent, recent_expected = deque(maxlen=100), deque(maxlen=100)
+    recent = deque(maxlen=100)
     decisions, episodes, completed = 0, 0, 0
     validation_seeds = range(args.validation_seed, args.validation_seed + args.validation_rounds)
     best_lift = 0.0
@@ -149,16 +147,15 @@ def train(args, plot):
         with ThreadPoolExecutor(max_workers=args.envs) as pool:
             if validation_seeds:
                 baseline_play = partial(validation_round, opponent, args.horizon, action=inventory_action)
-                baseline = np.asarray(list(pool.map(baseline_play, validation_seeds)))[:, 1]
+                baseline = np.asarray(list(pool.map(baseline_play, validation_seeds)))[:, 0]
             for update in range(1, args.updates + 1):
                 teacher_rate = args.teacher_rate * max(0, 1 - (update - 1) / args.teacher_updates)
-                observations, features, legal, targets, priors, profits, expected, gain, oracle, take_rate = collect(
+                observations, features, legal, targets, priors, profits, gain, oracle, take_rate = collect(
                     policy, envs, observations, pool, configuration, device, args, teacher_rate, response_rng
                 )
                 loss = optimize(policy, optimizer, features, legal, targets, priors, args)
                 decisions += len(features)
                 recent.extend(profits)
-                recent_expected.extend(expected)
                 episodes += len(profits)
                 metrics = {
                     "update": update,
@@ -166,7 +163,6 @@ def train(args, plot):
                     "episodes": episodes,
                     "mean_profit_update": float(np.mean(profits)) if profits else None,
                     "mean_profit_last_100_rounds": float(np.mean(recent)) if recent else None,
-                    "mean_expected_last_100_rounds": float(np.mean(recent_expected)) if recent_expected else None,
                     "regression_loss": loss,
                     "mean_action_regret": oracle - gain,
                     "mean_model_action_gain": gain,
@@ -178,7 +174,7 @@ def train(args, plot):
                 if validation_seeds and (update == 1 or update % args.validate_every == 0 or update == args.updates):
                     validation = validate(policy, pool, opponent, configuration, args, validation_seeds, baseline)
                     metrics.update(validation)
-                    lift = validation["validation_expected_lift"]
+                    lift = validation["validation_realized_lift"]
                     if lift > best_lift:
                         best_lift = lift
                         save_checkpoint(best_path, policy, optimizer, args, configuration, update,
@@ -216,7 +212,7 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--torch-threads", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--checkpoint", type=Path, default=STRATEGY_ARTIFACTS / "profit-policy.pt")
+    parser.add_argument("--checkpoint", type=Path, default=STRATEGY_ARTIFACTS / "profit-figgie.pt")
     parser.add_argument("--save-every", type=int, default=10)
     parser.add_argument("--validation-rounds", type=int, default=32, help="paired rounds per check, 0 disables")
     parser.add_argument("--validation-seed", type=int, default=200000)
@@ -242,7 +238,7 @@ def main():
     plot_path = args.plot_path or args.checkpoint.with_name(f"{args.checkpoint.stem}-training.png")
     target_name = f"{args.response_steps}-decision rollout" if args.response_steps else "Immediate"
     plot = TrainingPlot(
-        plot_path, show=not args.no_plot_window, title="Counterfactual profit training", expected_profit=True,
+        plot_path, show=not args.no_plot_window, title="Counterfactual profit training",
         extra_panels=(
             ("Action-value regression", (("regression_loss", "Smooth L1"),)),
             ("Greedy model action regret (chips)", (("mean_action_regret", "Vs. simulator oracle"),)),
@@ -254,8 +250,8 @@ def main():
                 ("mean_oracle_action_gain", "Best legal action"),
             )),
         ) + ((
-            "Greedy validation (expected chips per round)", (
-                ("validation_expected_profit", "Learned"),
+            "Greedy validation (chips per round)", (
+                ("validation_realized_profit", "Learned"),
                 ("validation_inventory_profit", "Inventory baseline"),
             )
         ),) * bool(args.validation_rounds),

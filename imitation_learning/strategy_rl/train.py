@@ -13,13 +13,25 @@ import numpy as np
 import torch
 from torch import nn
 
+from strategies.inventory_policy import goal_probabilities
 from strategies.maker_policy import ACTION_COUNT, QUOTE_START, apply_quote, maker_inputs
-from strategies.profit_policy import ActorCritic, MakerActorCritic
+from strategies.profit_policy import ActorCritic, MakerActorCritic, trade_history
 
 from ..paths import STRATEGY_ARTIFACTS
 from .client import DEFAULT_URL, OpponentClient
-from .environment import REWARD_MODES, Order, TradingEnvironment
+from .environment import Order, TradingEnvironment
 from .observation import SLOTS
+
+
+RULESET = "figgie-40-v1"
+
+
+def check_ruleset(checkpoint):
+    if checkpoint.get("ruleset") != RULESET:
+        raise ValueError(
+            "Incompatible strategy checkpoint. Train a fresh policy with the 40-card rules "
+            "and updated public features before resuming, evaluating or playing live."
+        )
 
 
 def opponent_order(client, configuration, observation, rng):
@@ -34,11 +46,21 @@ def opponent_order(client, configuration, observation, rng):
     return Order("take" if kind else "quote", slot)
 
 
-def learner_inputs(observations, configuration, device, maker=False):
+def maker_strength(update, start, end, decay_updates):
+    if not decay_updates:
+        return start
+    fraction = min(1.0, (update - 1) / (decay_updates - 1))
+    return start + (end - start) * fraction
+
+
+def learner_inputs(observations, configuration, device, maker=False, architecture="mlp"):
     features, masks = [], []
     for observation in observations:
+        observation = observation.for_learner()
         local, shared, _ = observation.features(configuration)
-        parts = [local.ravel(), shared]
+        parts = [local.ravel(), shared, np.asarray(goal_probabilities(observation), dtype=np.float32)]
+        if architecture == "transformer":
+            parts.insert(0, trade_history(observation))
         mask = observation.legal
         if maker:
             prices, baseline = maker_inputs(observation)
@@ -73,10 +95,11 @@ def advance(env, action, observation=None):
 
 def collect(policy, envs, observations, pool, configuration, device, steps, maker=False):
     features, masks, actions, log_probs, values, rewards, terminals = ([] for _ in range(7))
+    architecture = getattr(policy, "architecture", "mlp")
     profits = []
     with torch.no_grad():
         for _ in range(steps):
-            batch, legal = learner_inputs(observations, configuration, device, maker)
+            batch, legal = learner_inputs(observations, configuration, device, maker, architecture)
             distribution, value = policy(batch, legal)
             action = distribution.sample()
             results = list(pool.map(advance, envs, action.tolist(), observations))
@@ -89,7 +112,7 @@ def collect(policy, envs, observations, pool, configuration, device, steps, make
             values.append(value)
             rewards.append(reward)
             terminals.append(done)
-        batch, legal = learner_inputs(observations, configuration, device, maker)
+        batch, legal = learner_inputs(observations, configuration, device, maker, architecture)
         _, next_value = policy(batch, legal)
 
     return (
@@ -145,6 +168,7 @@ def optimize(policy, optimizer, tensors, args):
 def save_checkpoint(path, policy, optimizer, args, configuration, update, decisions, episodes, profits, validation=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
+        "ruleset": RULESET,
         "policy": policy.state_dict(),
         "optimizer": optimizer.state_dict(),
         "args": {
@@ -161,6 +185,8 @@ def save_checkpoint(path, policy, optimizer, args, configuration, update, decisi
             torch.cuda.get_rng_state(args.device) if torch.device(args.device).type == "cuda" else None
         ),
     }
+    if isinstance(policy, MakerActorCritic):
+        payload["prior_strength"] = policy.prior_strength
     if validation is not None:
         payload["validation_realized_gain"] = validation["validation_realized_gain"]
     with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
@@ -177,27 +203,31 @@ def validate_maker(policy, opponent, configuration, device, pool, args):
     from .evaluate import paired_comparison, score_round
 
     def score(seed):
-        env = TradingEnvironment(opponent, horizon=args.horizon, reward_mode="expected")
+        env = TradingEnvironment(opponent, horizon=args.horizon, reward_mode="realized")
+
+        matches = []
 
         def choose(observation):
             with torch.inference_mode():
-                features, legal = learner_inputs([observation], configuration, device, maker=True)
+                features, legal = learner_inputs([observation], configuration, device, maker=True, architecture=policy.architecture)
                 distribution, _ = policy(features, legal)
-                return distribution.logits.argmax(dim=-1).item()
+                action = distribution.logits.argmax(dim=-1).item()
+                matches.append(action == maker_inputs(observation)[1])
+                return action
 
         learned = score_round(env, seed, choose)
         baseline = score_round(env, seed, lambda observation: maker_inputs(observation)[1])
-        return learned[:2], baseline[:2]
+        return learned[0], baseline[0], np.mean(matches)
 
     seeds = range(args.validation_seed, args.validation_seed + args.validation_rounds)
-    learned, baseline = np.asarray(list(pool.map(score, seeds))).transpose(1, 2, 0)
-    paired = paired_comparison(learned[0], baseline[0])
+    learned, baseline, agreement = np.asarray(list(pool.map(score, seeds))).T
+    paired = paired_comparison(learned, baseline)
     return {
-        "validation_policy_profit": float(learned[0].mean()),
-        "validation_maker_profit": float(baseline[0].mean()),
+        "validation_maker_agreement": float(agreement.mean()),
+        "validation_policy_profit": float(learned.mean()),
+        "validation_maker_profit": float(baseline.mean()),
         "validation_realized_gain": paired["mean_difference"],
         "validation_realized_gain_ci95": paired["approximate_ci95"],
-        "validation_expected_gain": float((learned[1] - baseline[1]).mean()),
     }
 
 
@@ -225,9 +255,12 @@ def train(args, checkpoint=None, plot=None):
     seeds = np.random.SeedSequence([args.seed, start_update]).spawn(args.envs)
     observations = [env.reset(seed=int(seed.generate_state(1)[0])) for env, seed in zip(envs, seeds)]
     maker = args.maker
-    features, legal = learner_inputs(observations, configuration, device, maker)
-    policy_type = MakerActorCritic if maker else ActorCritic
-    policy = policy_type(features.shape[1], legal.shape[1]).to(device)
+    features, legal = learner_inputs(observations, configuration, device, maker, args.architecture)
+    if maker:
+        policy = MakerActorCritic(features.shape[1], legal.shape[1], args.architecture)
+    else:
+        policy = ActorCritic(features.shape[1], legal.shape[1])
+    policy.to(device)
     optimizer = torch.optim.Adam(policy.parameters(), lr=args.learning_rate, eps=1e-5)
     if checkpoint is not None:
         policy.load_state_dict(checkpoint["policy"])
@@ -241,6 +274,10 @@ def train(args, checkpoint=None, plot=None):
     best_gain = 0.0
     with ThreadPoolExecutor(max_workers=args.envs) as pool:
         for update in range(start_update + 1, args.updates + 1):
+            if maker:
+                policy.prior_strength = maker_strength(
+                    update, args.prior_start, args.prior_end, args.prior_decay_updates
+                )
             observations, features, legal, actions, log_probs, values, rewards, terminals, next_value, profits = (
                 collect(policy, envs, observations, pool, configuration, device, args.steps, maker)
             )
@@ -273,15 +310,17 @@ def train(args, checkpoint=None, plot=None):
                 "value_loss": value_loss,
                 "entropy": entropy,
             }
+            if maker:
+                metrics["prior_strength"] = policy.prior_strength
             if maker and args.validation_rounds and (update % args.validate_every == 0 or update == args.updates):
                 metrics.update(validate_maker(policy, opponent, configuration, device, pool, args))
                 gain = metrics["validation_realized_gain"]
-                if gain > best_gain and metrics["validation_expected_gain"] > 0:
+                if gain > best_gain:
                     best_gain = gain
                     best_path = args.checkpoint.with_name(f"{args.checkpoint.stem}-best{args.checkpoint.suffix}")
-                    if best_path.exists():
+                    if checkpoint is not None and best_path.exists():
                         previous = torch.load(best_path, map_location="cpu", weights_only=True)
-                        if gain <= previous.get("validation_realized_gain", 0.0):
+                        if previous.get("ruleset") == RULESET and gain <= previous.get("validation_realized_gain", 0.0):
                             best_path = None
                     if best_path is not None:
                         save_checkpoint(
@@ -305,6 +344,11 @@ def main():
     parser.add_argument("--validation-seed", type=int, default=400000)
     parser.add_argument("--validate-every", type=int, default=10)
     parser.add_argument("--maker", action="store_true", help="enable passive quotes and warm-start from the maker heuristic")
+    parser.add_argument("--architecture", choices=("mlp", "transformer"), default="mlp")
+    parser.add_argument("--prior-start", type=float, default=5.0)
+    parser.add_argument("--prior-end", type=float, default=0.0)
+    parser.add_argument("--prior-decay-updates", type=int, default=0,
+                        help="linearly decay maker bonus through this update (0 keeps it fixed)")
     parser.add_argument("--envs", type=int, default=8)
     parser.add_argument("--horizon", type=int, default=24, help="learner decisions per round")
     parser.add_argument("--steps", type=int, default=64, help="decisions per environment per update")
@@ -313,7 +357,7 @@ def main():
     parser.add_argument("--minibatch-size", type=int, default=128)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--gamma", type=float, default=1.0)
-    parser.add_argument("--reward-mode", choices=REWARD_MODES, default="realized")
+    parser.add_argument("--reward-mode", choices=("realized", "dense"), default="realized")
     parser.add_argument("--reward-scale", type=float, default=1.0, help="divide PPO rewards by this value")
     parser.add_argument("--gae-lambda", type=float, default=0.95)
     parser.add_argument("--clip", type=float, default=0.2)
@@ -322,7 +366,7 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--torch-threads", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--checkpoint", type=Path, default=STRATEGY_ARTIFACTS / "ppo-policy.pt")
+    parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--save-every", type=int, default=10)
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--plot-path", type=Path, help="PNG path, default: <checkpoint-stem>-training.png")
@@ -331,6 +375,12 @@ def main():
     checkpoint = None
     if args.resume is not None:
         checkpoint = torch.load(args.resume, map_location="cpu", weights_only=True)
+        try:
+            check_ruleset(checkpoint)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if checkpoint["args"].get("live"):
+            parser.error("resume live checkpoints with imitation_learning.strategy_rl.live_train")
         if checkpoint["args"].get("algorithm", "ppo") != "ppo":
             parser.error("--resume requires a PPO checkpoint")
         inherited = {
@@ -339,6 +389,21 @@ def main():
         }
         parser.set_defaults(**inherited)
         args = parser.parse_args()
+    if checkpoint and args.architecture != checkpoint["args"].get("architecture", "mlp"):
+        parser.error("start a fresh checkpoint to change architecture")
+    if not args.maker and (args.architecture != "mlp" or args.prior_decay_updates):
+        parser.error("the transformer and maker prior require --maker")
+    if args.prior_decay_updates < 0 or args.prior_decay_updates == 1:
+        parser.error("--prior-decay-updates must be 0 or at least 2")
+    if not all(math.isfinite(v) and v >= 0 for v in (args.prior_start, args.prior_end)):
+        parser.error("prior strengths must be finite and nonnegative")
+    if args.checkpoint is None:
+        stem = "maker-ppo-figgie" if args.maker else "ppo-figgie"
+        if args.architecture == "transformer":
+            stem += "-transformer"
+        if args.prior_decay_updates:
+            stem += "-decay"
+        args.checkpoint = args.resume or STRATEGY_ARTIFACTS / f"{stem}.pt"
     for key in ("envs", "horizon", "steps", "updates", "epochs", "minibatch_size", "torch_threads", "save_every", "validate_every"):
         if getattr(args, key) < 1:
             parser.error(f"--{key.replace('_', '-')} must be positive")
@@ -354,7 +419,7 @@ def main():
     if not math.isfinite(args.reward_scale) or args.reward_scale <= 0:
         parser.error("--reward-scale must be finite and positive")
     if args.reward_mode == "dense" and args.gamma != 1:
-        parser.error("--reward-mode dense requires --gamma 1 to preserve expected round profit")
+        parser.error("--reward-mode dense requires --gamma 1 to preserve round profit")
     if checkpoint is not None and args.maker != checkpoint["args"].get("maker", False):
         parser.error("start a fresh checkpoint to change the PPO action space")
     if checkpoint is not None and (
@@ -369,13 +434,20 @@ def main():
         ("mean_ppo_reward", "Mean optimizer reward"),
     ))]
     if args.maker:
+        diagnostics.append(("Quote action rate", (("quote_action_rate", "Fraction of decisions"),)))
+    if args.maker and args.validation_rounds:
         diagnostics.extend((
-            ("Quote action rate", (("quote_action_rate", "Fraction of decisions"),)),
             ("Paired validation profit (chips per round)", (
                 ("validation_policy_profit", "PPO"),
                 ("validation_maker_profit", "Original maker"),
             )),
+            ("Greedy maker agreement (fraction)", (("validation_maker_agreement", "Agreement"),)),
+            ("Validation gain (PPO minus maker)", (
+                ("validation_realized_gain", "Paired difference"),
+            )),
         ))
+    if args.maker:
+        diagnostics.append(("Maker prior strength", (("prior_strength", "Logit bonus"),)))
     plot = TrainingPlot(plot_path, show=not args.no_plot_window, diagnostic_panels=diagnostics)
     try:
         train(args, checkpoint, plot)

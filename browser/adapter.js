@@ -32,6 +32,7 @@
   let recordedMatch = null, recordedRound = null;
   let recordingObservation = null;
   let recording = false, writingRecording = false, recordingRetry = 0;
+  let training = null;
   let recordingFile = "", recordingError = "";
   const requestPrefix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const CHANNEL = "figgie-native-v1";
@@ -368,7 +369,9 @@
             store.isRoundEnded ? store.players?.map(({ seatId, isBot, startingHand, currentHand }) =>
               ({ seatId, isBot, startingHand, currentHand })) : undefined;
           if (revealedHands?.length) recorded = { ...entry, revealedHands: clean(revealedHands) };
-        } else if (!finalState && recorded.actorIsBot !== true) {
+        } else if (!finalState && recorded.actorIsBot !== true &&
+            !(training && ["onEventSetTradeValue", "onEventCancelTrade", "onEventCompleteTrade",
+              "onEventClearTradeValue"].includes(event))) {
           return;
         }
         if (observation) recorded.observation = observation;
@@ -776,6 +779,56 @@
       subscribers.clear(); host.remove(); console.info("[figgieBot] Stopped; game connection left intact.");
     }
   };
+  // Playwright exposes this binding only in a fresh, isolated guest context.
+  // Normal extension and passive collector sessions stay in dry run.
+  if (typeof window.saveFiggieEvent === "function") {
+    function checkTrainingRound() {
+      const s = snapshot();
+      if (!training?.game || training.interrupted || !running || nativeEnabled || !recording ||
+          !socket?.connected || training.socket !== socket || faulted || !botGame(s) ||
+          s.matchId !== training.game.matchId || s.round !== training.game.round ||
+          s.self.seatId !== training.seat) throw new Error("Training round interrupted or players changed");
+    }
+    api.startTrainingGame = async () => {
+      if (training) throw new Error("Use a fresh guest for each training game");
+      training = {};
+      const game = await api.startCollectionGame();
+      training = {game, socket, seat: snapshot()?.self?.seatId};
+      api.subscribe(({event}) => {
+        if (["disconnected", "adapterError", "onReconnectToMatch", "onMatchRestarted", "onNewRound"].includes(event))
+          training.interrupted = true;
+      });
+      checkTrainingRound();
+      return game;
+    };
+    api.trainingStep = () => {
+      const status = api.collectionStatus();
+      if (status.error || status.closedMatch || status.inLobby || status.endedMatch) {
+        if (training?.interrupted) throw new Error("Training round interrupted");
+        return {status};
+      }
+      checkTrainingRound();
+      updateReadiness();
+      if (!ready || !(store.timeLeftInMatch > 0)) return {status};
+      training.pending = {revision, quotes: snapshot().quotes, start: performance.now()};
+      return {status, state: marketState()};
+    };
+    api.submitTrainingAction = action => {
+      checkTrainingRound();
+      const pending = training.pending;
+      training.pending = null;
+      updateReadiness();
+      if (!pending || !ready || pending.revision !== revision || !(store.timeLeftInMatch > 0) ||
+          performance.now() - pending.start > config.maxDecisionAgeMs) return false;
+      // Arm only for this single synchronous submission. execute still checks
+      // resources, pacing, the match ID and the original resting quote ID.
+      armed = true;
+      try {
+        execute({...action, matchId: training.game.matchId}, pending.quotes);
+        return true;
+      } finally { disarm(); }
+    };
+  }
   globalThis.figgieBot = api;
   el("dry-run").onchange = () => {
     modeError = "";

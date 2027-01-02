@@ -22,16 +22,19 @@ def action_profit_deltas(env: TradingEnvironment, observation: Observation) -> n
         ask = bid + 1
         if not (legal[bid + 1] or legal[ask + 1]):
             continue
-        holdings = [hand[asset] for hand in env.hands]
-        current_payout = expected_seat_payout(holdings, observation.seat)
         for slot, units in ((bid, -1), (ask, 1)):
             if legal[slot + 1]:
+                deltas[slot + 1] = -units * observation.prices[slot]
+                if asset != env._target_asset:
+                    continue
+                holdings = [hand[asset] for hand in env.hands]
+                current_payout = expected_seat_payout(holdings, observation.seat)
                 maker = observation.owners[slot]
                 after = holdings.copy()
                 after[observation.seat] += units
                 after[maker] -= units
                 payout_delta = expected_seat_payout(after, observation.seat) - current_payout
-                deltas[slot + 1] = payout_delta / len(SUITS) - units * observation.prices[slot]
+                deltas[slot + 1] += payout_delta
     return deltas
 
 
@@ -41,8 +44,7 @@ def response_profit_deltas(
     """Compare take and pass after opponent responses and inventory-policy follow-ups.
 
     Each action uses the same rollout seeds as pass. Unfinished branches are
-    marked at expected settlement. Terminal branches use the expected payout
-    returned at settlement, before any randomly realized payout.
+    marked at settlement using the simulator's actual hidden goal.
     """
     deltas = np.full(SLOTS + 1, -np.inf, dtype=np.float32)
     deltas[PASS] = 0

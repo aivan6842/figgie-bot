@@ -8,7 +8,11 @@ from multiprocessing import get_context
 from pathlib import Path
 import tempfile
 
-from collect import ROOT, complete_reveal
+if __package__:
+    from .collect import ROOT, complete_reveal
+else:
+    from collect import ROOT, complete_reveal
+
 from figgie_bot.models.common import Suit
 
 SUITS = ("spades", "clubs", "diamonds", "hearts")
@@ -64,14 +68,14 @@ def read_round(path):
 
 
 def quote_fields(quote):
-    return quote["price"], quote["seatId"], quote["tradeId"]
+    return quote["price"], quote["seatId"], quote.get("tradeId") or quote.get("tradeid")
 
 
 def snapshot_book(trade):
     return {
-        (suit, side): quote_fields(trade["tradeRow"][suit][side])
-        for suit in SUITS for side in SIDES
-        if trade["tradeRow"][suit][side]["seatId"] is not None
+        (suit, side): quote_fields(quote)
+        for suit, sides in (trade.get("tradeRow") or {}).items() if suit in SUITS
+        for side, quote in sides.items() if side in SIDES and quote and quote.get("seatId") is not None
     }
 
 
@@ -107,7 +111,7 @@ def replay(key, entries, reveal, *, require_observations=False):
         raise ValueError(f"revealed starting hands have invalid suit totals: {suit_totals}")
     common_suit = next(suit for suit, count in suit_totals.items() if count == 12)
     goal_suit = Suit.common_suit(Suit(common_suit)).value
-    bots = {hand["seatId"] for hand in reveal if hand["isBot"]}
+    bots = {hand["seatId"] for hand in reveal if hand["isBot"] is True}
     players = trades[0]["players"] if trades else []
     names = {player["seatId"]: player["name"] for player in players}
     cash = {player["seatId"]: player["chipCount"] for player in players}
@@ -128,35 +132,50 @@ def replay(key, entries, reveal, *, require_observations=False):
             continue
         payload = entry["payload"]
         observation = entry.get("observation")
+        pre_action_book = observed_book(observation) if observation is not None else book
         now = datetime.fromisoformat(entry["at"].replace("Z", "+00:00"))
-        actor = entry.get("actorSeatId")
+        actor = payload.get("seatId", entry.get("actorSeatId"))
         row = None
         suit = payload.get("suit")
         side = payload.get("type")
         price = payload.get("price")
         quote_id = payload.get("tradeId") or payload.get("tradeid")
         maker = taker = remaining = None
+        removed_slot = None
         action = {QUOTE: "quote", FILL: "take", CANCEL: "cancel"}.get(event)
         if event == FILL:
             trade = next(checkpoints)
             # The history captures the book before removing the filled quote.
-            book = snapshot_book(trade)
+            historical_book = snapshot_book(trade)
             _, _, buyer, seller = fill_identity(payload)
-            side = next((side for side in SIDES if book.get((suit, side), (None, None, None))[2] == quote_id), None)
-            if side is None:
-                raise ValueError(f"filled quote missing from trade snapshot at seq {entry['seq']}")
+            filled = next(
+                ((book_side, quote) for candidate in (historical_book, pre_action_book)
+                 for (book_suit, book_side), quote in candidate.items()
+                 if book_suit == suit and quote_id and quote[2] == quote_id),
+                None,
+            )
+            if filled is None:
+                raise ValueError(f"filled quote missing from pre-action book at seq {entry['seq']}")
+            side, quote = filled
             maker, taker = (buyer, seller) if side == "bid" else (seller, buyer)
+            if quote[:2] != (price, maker):
+                raise ValueError(f"filled quote disagrees with trade at seq {entry['seq']}")
             actor = taker
             remaining = trade["timestamp"]
-        pre_action_book = observed_book(observation) if observation is not None else book
+            if observation is None and historical_book:
+                pre_action_book = historical_book
+            pre_action_book[suit, side] = quote
         if event in (CANCEL, CLEAR):
-            for (book_suit, book_side), quote in pre_action_book.items():
-                if (quote_id and quote[2] == quote_id) or (
-                    not quote_id and (book_suit, book_side, quote[1]) == (suit, side, actor)
-                ):
-                    suit, side, price = book_suit, book_side, quote[0]
-                    quote_id = quote[2]
-                    break
+            matches = [
+                (slot, quote) for slot, quote in pre_action_book.items()
+                if (quote[2] == quote_id if quote_id else (
+                    slot[0] == suit and (side is None or slot[1] == side)
+                    and (event == CLEAR or quote[1] == actor)
+                ))
+            ]
+            if len(matches) == 1:
+                removed_slot, (price, _, quote_id) = matches[0]
+                suit, side = removed_slot
 
         if action and actor in bots:
             if require_observations and observation is None:
@@ -187,6 +206,8 @@ def replay(key, entries, reveal, *, require_observations=False):
                 row[f"{card_suit}_ms_since_last_fill"] = gap(now, fill_time)
             last_actions[actor] = now
 
+        # Every public event updates the replay, including actions by the learner.
+        book = pre_action_book
         if event == QUOTE:
             book[suit, side] = quote_fields(payload)
         elif event == FILL:
@@ -198,12 +219,10 @@ def replay(key, entries, reveal, *, require_observations=False):
                 seat = player["seatId"]
                 if hands[seat] != player["currentHand"] or cash[seat] != player["chipCount"]:
                     raise ValueError(f"hand or chip balance disagrees with trade history at seq {entry['seq']}")
-            book.pop((suit, side))
+            book.clear()  # Figgie removes every resting quote after a fill.
             last_fills[suit] = price, now
-        else:
-            quote = book.get((suit, side))
-            if quote and (not quote_id or quote[2] == quote_id):
-                book.pop((suit, side))
+        if removed_slot is not None:
+            book.pop(removed_slot)
         if row is not None:
             row["post_action_cash"] = cash.get(actor)
             rows.append(row)
@@ -242,7 +261,7 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "formatted_data")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--require-observations", action="store_true",
-                        help="Reject rounds with any action missing a recorded pre-action observation.")
+                        help="Reject rounds with any bot action missing a recorded pre-action observation.")
     args = parser.parse_args()
     if args.workers < 1 or not args.data_dir.is_dir():
         parser.error("--workers must be positive and --data-dir must exist")

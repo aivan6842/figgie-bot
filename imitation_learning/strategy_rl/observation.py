@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from figgie_bot.models.common import Suit
@@ -54,8 +54,19 @@ class Observation:
 
         return encode(self, configuration)
 
+    def for_learner(self) -> Observation:
+        """Match the live adapter, which sees transfers but no order history or aggressor."""
+        transfers = []
+        for event in self.prior_actions:
+            if event.kind == "transfer":
+                transfers.append(event)
+            elif event.kind == "take":
+                buyer, seller = (event.seat, event.maker) if event.slot % 2 else (event.maker, event.seat)
+                transfers.append(Event(buyer, "transfer", event.slot | 1, event.price, seller, event.time_ms))
+        return replace(self, prior_actions=tuple(transfers))
 
-ROUND_SECONDS = 180
+
+ROUND_SECONDS = 240
 
 
 def from_market_state(state: MarketState, *, newest_first_trades=None) -> Observation:

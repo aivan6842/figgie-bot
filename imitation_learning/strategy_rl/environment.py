@@ -13,7 +13,10 @@ from .observation import Event, Observation, PASS, ROUND_SECONDS, SLOTS, SUITS
 SEATS = 4
 STARTING_CASH = 350
 ANTE = 50
-UNITS_PER_ASSET = 8
+SUIT_COUNTS = (8, 10, 10, 12)
+INITIAL_HAND_SIZE = sum(SUIT_COUNTS) // SEATS
+PARTNER_SUIT = tuple(SUITS.index(name) for name in ("clubs", "diamonds", "spades", "hearts"))
+GOAL_CARD_VALUE = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,27 +54,31 @@ REWARD_MODES = ("realized", "expected", "dense")
 
 
 def pool_shares(holdings: Sequence[int]) -> list[tuple[int, int]]:
-    weights = [count ** 2 for count in holdings]
-    total_weight = sum(weights)
-    return [divmod(SEATS * ANTE * weight, total_weight) for weight in weights]
+    """Return whole chips and remainder numerators for the tied leaders."""
+    bonus = SEATS * ANTE - GOAL_CARD_VALUE * sum(holdings)
+    maximum = max(holdings)
+    share, remainder = divmod(bonus, holdings.count(maximum))
+    return [
+        (GOAL_CARD_VALUE * count + share, remainder) if count == maximum
+        else (GOAL_CARD_VALUE * count, 0)
+        for count in holdings
+    ]
 
 
 def expected_seat_payout(holdings: Sequence[int], seat: int) -> float:
-    shares = pool_shares(holdings)
-    whole, remainder = shares[seat]
-    spare = SEATS * ANTE - sum(chips for chips, _ in shares)
-    ahead = sum(other > remainder for _, other in shares)
-    tied = sum(other == remainder for _, other in shares)
-    # A uniform tie break shares the remaining extra chips in expectation.
-    return whole + min(1.0, max(0.0, (spare - ahead) / tied))
+    """Value one seat's goal cards, splitting the majority bonus evenly."""
+    cards = holdings[seat]
+    payout = GOAL_CARD_VALUE * cards
+    if cards == max(holdings):
+        payout += (SEATS * ANTE - GOAL_CARD_VALUE * sum(holdings)) / holdings.count(cards)
+    return float(payout)
 
 
 class TradingEnvironment:
-    """Seats 1–3 act in order before every pass-or-take decision by seat 0.
+    """Four-seat settlement with a fixed opponent rotation before each decision.
 
-    Each seat pays an ante. A uniformly chosen target stays hidden during
-    trading. At settlement each seat's pool share is proportional to the square
-    of its final target holdings. Only cash counts toward terminal profit.
+    The hidden goal is the other suit of the same color as the 12-card suit.
+    The simulator alone uses it to value holdings and settle the pot.
     """
 
     def __init__(
@@ -92,13 +99,15 @@ class TradingEnvironment:
     def reset(self, seed: int | None = None) -> Observation:
         if seed is not None:
             self._rng.seed(seed)
-        assets = [asset for asset in range(len(SUITS)) for _ in range(UNITS_PER_ASSET)]
+        counts = list(SUIT_COUNTS)
+        self._rng.shuffle(counts)
+        self._target_asset = PARTNER_SUIT[counts.index(12)]
+        assets = [asset for asset, count in enumerate(counts) for _ in range(count)]
         self._rng.shuffle(assets)
         self.hands = [[0] * len(SUITS) for _ in range(SEATS)]
         for index, asset in enumerate(assets):
             self.hands[index % SEATS][asset] += 1
         self.cash = [STARTING_CASH - ANTE] * SEATS
-        self._target_asset = self._rng.randrange(len(SUITS))
         self._book: list[Quote | None] = [None] * SLOTS
         self._last_fills: list[Event | None] = [None] * len(SUITS)
         self._events: list[Event] = []
@@ -121,10 +130,10 @@ class TradingEnvironment:
         self._turn += 1
         self._done = self._tick == self.horizon
         if self._done:
-            expected = self._expected_profit() if self.reward_mode != "realized" else 0.0
+            expected = self._expected_profit() if self.reward_mode == "expected" else None
             self._pay_pool()
             self.realized_profit = float(self.cash[0] - STARTING_CASH)
-            reward = self.realized_profit if self.reward_mode == "realized" else expected - self._previous_mark
+            reward = (self.realized_profit if expected is None else expected) - self._previous_mark
             return self._observe(0), reward, True
         self._play_opponents()
         reward = 0.0
@@ -144,14 +153,13 @@ class TradingEnvironment:
         branch._events = self._events.copy()
         branch._rng = Random(seed)
         branch.reward_mode = "expected"
+        branch._previous_mark = 0.0
         return branch
 
     def _expected_profit(self) -> float:
-        payout = sum(
-            expected_seat_payout([hand[asset] for hand in self.hands], 0)
-            for asset in range(len(SUITS))
-        )
-        return self.cash[0] - STARTING_CASH + payout / len(SUITS)
+        """Profit if settled now, averaging only the final indivisible chip."""
+        holdings = [hand[self._target_asset] for hand in self.hands]
+        return self.cash[0] - STARTING_CASH + expected_seat_payout(holdings, 0)
 
     def _pay_pool(self) -> None:
         pool = SEATS * ANTE
@@ -238,25 +246,8 @@ class TradingEnvironment:
         self.cash[seller] += quote.price
         self.hands[buyer][asset] += 1
         self.hands[seller][asset] -= 1
-        self._book[slot] = None
-        self._remove_unfunded_quotes(buyer, seller, asset)
+        # Every trade cancels every resting order, including unrelated suits.
+        self._book = [None] * SLOTS
         fill = Event(seat, "take", slot, quote.price, quote.seat, self._time_ms())
         self._events.append(fill)
         self._last_fills[asset] = fill
-
-    def _remove_unfunded_quotes(self, buyer: int, seller: int, asset: int) -> None:
-        ask_slot = 2 * asset + 1
-        ask = self._book[ask_slot]
-        if ask is not None and ask.seat == seller and self.hands[seller][asset] == 0:
-            self._book[ask_slot] = None
-
-        # An aggressive buy can use reserved cash. Cancel bids that the buyer
-        # can no longer fund, retaining earlier slots in checkpoint order.
-        available = self.cash[buyer]
-        for slot in range(0, SLOTS, 2):
-            bid = self._book[slot]
-            if bid is not None and bid.seat == buyer:
-                if bid.price > available:
-                    self._book[slot] = None
-                else:
-                    available -= bid.price

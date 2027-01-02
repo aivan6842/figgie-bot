@@ -18,10 +18,10 @@ from imitation_learning.strategy_rl.evaluate import mean_interval, paired_compar
 from imitation_learning.strategy_rl.features import neural_experiment
 from imitation_learning.strategy_rl.observation import SLOTS
 from imitation_learning.strategy_rl.server import DEFAULT_CHECKPOINT
-from imitation_learning.strategy_rl.train import learner_inputs
+from imitation_learning.strategy_rl.train import check_ruleset, learner_inputs
 from strategies.inventory_policy import inventory_action
 from strategies.maker_policy import maker_inputs
-from strategies.profit_policy import MakerActorCritic, ProfitPolicy, profit_priors
+from strategies.profit_policy import checkpoint_maker, ProfitPolicy, profit_priors
 
 
 def fit_prices(data, seed):
@@ -63,7 +63,7 @@ def main():
     parser.add_argument("--fit-rounds", type=int, default=0,
                         help="select maker settings on this many rounds before the evaluation seed")
     parser.add_argument("--opponent", type=Path, default=DEFAULT_CHECKPOINT)
-    parser.add_argument("--policy", type=Path, default=STRATEGY_ARTIFACTS / "profit-reward-monitor-best.pt")
+    parser.add_argument("--policy", type=Path, default=STRATEGY_ARTIFACTS / "maker-ppo-figgie.pt")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.rounds < 2 or args.seed < 0:
@@ -100,25 +100,27 @@ def main():
         return order
 
     checkpoint = torch.load(args.policy, map_location=device, weights_only=True)
+    check_ruleset(checkpoint)
     if checkpoint["feature_configuration"] != vars(configuration):
         raise ValueError("Opponent configuration differs from the strategy checkpoint")
     environments = {
-        name: TradingEnvironment(opponent, horizon=checkpoint["args"]["horizon"], reward_mode="expected")
+        name: TradingEnvironment(opponent, horizon=checkpoint["args"]["horizon"], reward_mode="realized")
         for name, opponent in (("default", default_opponent), ("fitted_empty_side", fitted_opponent))
     }
     with torch.inference_mode():
         initial = environments["default"].reset(seed=args.seed)
     maker_ppo = checkpoint["args"].get("maker", False)
-    features, legal = learner_inputs([initial], configuration, device, maker_ppo)
+    features, legal = learner_inputs([initial], configuration, device, maker_ppo, checkpoint["args"].get("architecture", "mlp"))
     if maker_ppo:
-        learner = MakerActorCritic(features.shape[1], legal.shape[1])
+        learner = checkpoint_maker(checkpoint, legal.shape[1])
     else:
         learner = ProfitPolicy(features.shape[1], legal.shape[1], checkpoint["args"]["profit_scale"])
-    learner.load_state_dict(checkpoint["policy"])
+    if not maker_ppo:
+        learner.load_state_dict(checkpoint["policy"])
     learner.eval()
 
     def learned_action(observation):
-        features, legal = learner_inputs([observation], configuration, device, maker_ppo)
+        features, legal = learner_inputs([observation], configuration, device, maker_ppo, checkpoint["args"].get("architecture", "mlp"))
         if maker_ppo:
             distribution, _ = learner(features, legal)
         else:
@@ -163,8 +165,8 @@ def main():
             for index, seed in enumerate(range(start, args.seed)):
                 for regime_index, env in enumerate(environments.values()):
                     for candidate, setting in enumerate(settings):
-                        _, expected, _ = score_round(env, seed, policy_for(env, setting))
-                        fit_scores[index, regime_index, candidate] = expected
+                        profit, _, _ = score_round(env, seed, policy_for(env, setting))
+                        fit_scores[index, regime_index, candidate] = profit
                 sample.cache_clear()
                 encode.cache_clear()
                 if (index + 1) % 16 == 0:
@@ -179,7 +181,7 @@ def main():
             "selected": selected,
             "candidates": [
                 {"margin": margin, "opening_bid": bid, "opening_ask": ask,
-                 "target_averaged_gain": dict(zip(environments, gains[:, index].tolist()))}
+                 "realized_gain": dict(zip(environments, gains[:, index].tolist()))}
                 for index, (margin, bid, ask) in enumerate(settings)
             ],
         }
@@ -206,30 +208,27 @@ def main():
             values = np.asarray(score)
             result["regimes"][regime][name] = {
                 "realized": mean_interval(values[:, 0]),
-                "target_averaged": mean_interval(values[:, 1]),
                 "takes": float(values[:, 2].mean()),
                 "realized_vs_inventory": paired_comparison(values[:, 0], inventory[:, 0]),
-                "target_averaged_vs_inventory": paired_comparison(values[:, 1], inventory[:, 1]),
             }
         if maker_ppo:
             baseline = np.asarray(scores["maker"])
             learned = np.asarray(scores["learned"])
             result["regimes"][regime]["learned_vs_maker"] = {
                 "realized": paired_comparison(learned[:, 0], baseline[:, 0]),
-                "target_averaged": paired_comparison(learned[:, 1], baseline[:, 1]),
             }
         if fitting is not None:
             baseline = np.asarray(scores["maker"])
             fitted = np.asarray(scores["fitted_maker"])
             result["regimes"][regime]["fitted_vs_original_maker"] = {
                 "realized": paired_comparison(fitted[:, 0], baseline[:, 0]),
-                "target_averaged": paired_comparison(fitted[:, 1], baseline[:, 1]),
             }
     result["fitted_vs_default"] = {
         name: {
-            label: paired_comparison(np.asarray(outcomes["fitted_empty_side"][name])[:, index],
-                                     np.asarray(outcomes["default"][name])[:, index])
-            for index, label in enumerate(("realized", "target_averaged"))
+            "realized": paired_comparison(
+                np.asarray(outcomes["fitted_empty_side"][name])[:, 0],
+                np.asarray(outcomes["default"][name])[:, 0],
+            )
         }
         for name in policies["default"]
     }

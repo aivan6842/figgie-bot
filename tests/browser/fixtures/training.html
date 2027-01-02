@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id="root"><button>Create New</button></div>
+<script>
+const root = document.getElementById("root");
+const hand = {spades: 3, hearts: 3, diamonds: 2, clubs: 2};
+const store = {matchState: 0, user: {playfabId: "host"}, tradeHistory: [], tradeRow: {}};
+const incoming = new Set();
+const socket = {
+  connected: true, onAny(f) { incoming.add(f); }, offAny(f) { incoming.delete(f); },
+  on() {}, off() {},
+  receive(name, payload) { for (const f of incoming) f(name, payload); },
+  emit(name, data) {
+    if (name !== "completeTrade" || data.tradeId !== "resting") throw Error("Wrong order");
+    const [buyer, seller] = store.players;
+    buyer.currentHand.clubs++;
+    seller.currentHand.clubs--;
+    buyer.chipCount -= 7;
+    seller.chipCount += 7;
+    const tradeRow = Object.fromEntries(Object.keys(hand).map(suit => [
+      suit, {bid: {seatId: null}, offer: store.tradeRow[suit]?.offer ?? {seatId: null}}
+    ]));
+    store.tradeHistory = [{tradeRow, type: "trade", price: 7, suit: "clubs", timestamp: 240,
+      buyer: {seatId: 0}, seller: {seatId: 1}, players: structuredClone(store.players)}];
+    this.receive("onEventCompleteTrade", {...data, newTradeHistory: store.tradeHistory});
+    this.receive("onEventClearTradeValue", {suit: "clubs", type: "offer", tradeId: "resting"});
+    store.tradeRow = {};
+    setTimeout(() => {
+      store.isRoundEnded = true;
+      store.matchState = 3;
+      if (window.omitReveal) store.players[2].currentHand = null;
+      this.receive("onMatchStateChanged", {matchState: 3, newTradeHistory: store.tradeHistory});
+      this.receive("onRoundEnded", {payouts: {p0: 140, p1: 10, p2: 20, p3: 30}});
+      root.innerHTML = "<button>End Game</button>";
+      root.firstChild.onclick = () => { root.innerHTML = "<button>Create New</button>"; };
+    }, 25);
+  }
+};
+window.__r = id => id === 1303 ? {connectSocket: {getSocket: () => socket}} : {getGameStore: () => store};
+root.firstChild.onclick = () => {
+  root.innerHTML = '<section><div dir="auto">Standard</div><button>Create Game</button></section>';
+  root.querySelector('button').onclick = () => {
+    root.innerHTML = `
+      <div><div dir="auto">Allow players to join?</div><button>No</button><div dir="auto">Yes</div></div>
+      <div><div dir="auto">Bot Difficulty</div><button>Hard</button><div dir="auto">Easy</div></div>
+      ${'<div tabindex="0"><svg viewBox="0 0 171.23 171.25"><path d="m113.88 35.03"/></svg></div>'.repeat(4)}
+      <button>Are you ready?</button>`;
+    for (const button of root.querySelectorAll('button:not(:last-child)')) {
+      button.onclick = () => { button.nextElementSibling.textContent = button.textContent; };
+    }
+    for (const seat of root.querySelectorAll('[tabindex="0"]')) seat.onclick = () => seat.remove();
+    root.lastElementChild.onclick = () => {
+      if (!root.textContent.includes("HardHard") || !root.textContent.includes("NoNo")) return;
+      root.replaceChildren();
+      store.matchId = "private-training";
+      store.currentRound = 1;
+      store.matchState = 2;
+      store.timeLeftInMatch = 240;
+      store.players = [0,1,2,3].map(seatId => {
+        const opening = seatId === 0 || seatId === 3 ? {...hand, clubs: 3, hearts: 2} : hand;
+        return {playfabId: seatId ? "bot" + seatId : "host", name: "p" + seatId, seatId,
+          isBot: seatId > 0, startingChipCount: 350, chipCount: 300,
+          startingHand: opening, currentHand: {...opening}};
+      });
+      socket.receive("onMatchStarted", {currentRound: 1});
+      const offer = {seatId: 1, price: 7, tradeId: "resting"};
+      socket.receive("onEventSetTradeValue", {...offer, suit: "clubs", type: "offer"});
+      store.tradeRow.clubs = {offer};
+    };
+  };
+};
+</script>
